@@ -19,17 +19,16 @@ class CapabilityProbeEvaluatorTest {
         measurements: Int? = 1,
         nav: Int? = 1,
         antenna: Int? = 1,
-    ) =
-        GnssCapabilitiesInfo(
-            hardwareModelName = "Test",
-            yearOfHardware = "2024",
-            hasMeasurements = measurements,
-            hasNavigationMessages = nav,
-            hasAntennaInfo = antenna,
-            hasAccumulatedDeltaRange = null,
-            hasMeasurementCorrections = null,
-            hasMeasurementCorrelationVectors = null,
-        )
+    ) = GnssCapabilitiesInfo(
+        hardwareModelName = "Test",
+        yearOfHardware = "2024",
+        hasMeasurements = measurements,
+        hasNavigationMessages = nav,
+        hasAntennaInfo = antenna,
+        hasAccumulatedDeltaRange = null,
+        hasMeasurementCorrections = null,
+        hasMeasurementCorrelationVectors = null,
+    )
 
     private fun evidence(
         listening: Boolean = true,
@@ -37,14 +36,13 @@ class CapabilityProbeEvaluatorTest {
         measurementsSeen: Boolean = false,
         navSeen: Boolean = false,
         antennaSeen: Boolean = false,
-    ) =
-        CapabilityEvidence(
-            listeningStarted = listening,
-            elapsedMs = elapsedMs,
-            measurementsSeen = measurementsSeen,
-            navigationMessagesSeen = navSeen,
-            antennaInfoSeen = antennaSeen,
-        )
+    ) = CapabilityEvidence(
+        listeningStarted = listening,
+        elapsedMs = elapsedMs,
+        measurementsSeen = measurementsSeen,
+        navigationMessagesSeen = navSeen,
+        antennaInfoSeen = antennaSeen,
+    )
 
     private fun row(
         rows: List<com.example.gpstest.domain.model.CapabilityProbeRow>,
@@ -56,26 +54,25 @@ class CapabilityProbeEvaluatorTest {
         measurementCn0DbHz: Double? = null,
         pseudorangeRateMetersPerSecond: Double? = null,
         accumulatedDeltaRangeMeters: Double? = null,
-    ) =
-        GnssSatellite(
-            svid = 1,
-            constellation = Constellation.GPS,
-            rawConstellationType = 1,
-            cn0DbHz = 30f,
-            azimuthDegrees = 45f,
-            elevationDegrees = 30f,
-            hasAlmanac = true,
-            hasEphemeris = true,
-            usedInFix = false,
-            carrierFrequencyHz = null,
-            carrierCycles = null,
-            dopplerShiftHz = null,
-            timeNanos = 0L,
-            measurementState = measurementState,
-            measurementCn0DbHz = measurementCn0DbHz,
-            pseudorangeRateMetersPerSecond = pseudorangeRateMetersPerSecond,
-            accumulatedDeltaRangeMeters = accumulatedDeltaRangeMeters,
-        )
+    ) = GnssSatellite(
+        svid = 1,
+        constellation = Constellation.GPS,
+        rawConstellationType = 1,
+        cn0DbHz = 30f,
+        azimuthDegrees = 45f,
+        elevationDegrees = 30f,
+        hasAlmanac = true,
+        hasEphemeris = true,
+        usedInFix = false,
+        carrierFrequencyHz = null,
+        carrierCycles = null,
+        dopplerShiftHz = null,
+        timeNanos = 0L,
+        measurementState = measurementState,
+        measurementCn0DbHz = measurementCn0DbHz,
+        pseudorangeRateMetersPerSecond = pseudorangeRateMetersPerSecond,
+        accumulatedDeltaRangeMeters = accumulatedDeltaRangeMeters,
+    )
 
     @Test
     fun `not listening yields NOT_LISTENING for all keys`() {

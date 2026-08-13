@@ -47,6 +47,7 @@ fun ReceiverDiagnosticsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val gnssCapabilities by viewModel.gnssCapabilities.collectAsState()
+    val capabilityProbes by viewModel.capabilityProbes.collectAsState()
     val antennaInfos by viewModel.antennaInfos.collectAsState()
     val context = LocalContext.current
     val rinexShareTitle = stringResource(R.string.rinex_share_chooser)
@@ -107,9 +108,12 @@ fun ReceiverDiagnosticsScreen(
                             ),
                     )
                 }
-                gnssCapabilities?.let { capabilities ->
+                if (gnssCapabilities != null || capabilityProbes.isNotEmpty()) {
                     item {
-                        GnssCapabilitiesCard(capabilities = capabilities)
+                        GnssCapabilitiesCard(
+                            capabilities = gnssCapabilities,
+                            probes = capabilityProbes,
+                        )
                     }
                 }
                 if (antennaInfos.isNotEmpty()) {
