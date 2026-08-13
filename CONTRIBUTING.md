@@ -95,7 +95,7 @@ Subject 简短说明「做了什么」；中英文均可，与仓库近期提交
 
 ## 测试约定
 
-- 框架：JUnit 4；测试类命名 `<源类名>Test.kt`，包路径与源码镜像
+- 框架：JUnit 4 + MockK + Turbine（ViewModel/数据源测试用 MockK 与虚拟协程调度器）；测试类命名 `<源类名>Test.kt`，包路径与源码镜像
 - 优先覆盖 **domain** 纯逻辑与 **ViewModel** 可测路径；Android 平台强耦合代码可不强制单测
 - 方法名可用反引号描述性行为，例如 `` `quality is EXCELLENT when pdop less than 1` ``
 

@@ -57,7 +57,7 @@
 | Release 冒烟 | P2 | 在开启 R8 的签名 Release 上验证 A-GPS、历史、Shizuku/root 增强链路；发布前补齐签名配置。 |
 | 自动化测试边界 | P2 | 为 `AGpsUpdateWorker` 引入可测试的依赖注入方式，并以 Robolectric 或薄适配层覆盖 `GnssPlatformSourceImpl`。 |
 | CI 质量增强 | P3 | 视项目需要增加覆盖率报告、instrumented emulator 任务与 Detekt。 |
-| 国际化完善 | P3 | 补齐 Downloader/Validator 错误串和帮助长文案的英文资源。 |
+| 国际化完善 | P3 | 补齐英文资源：`values-en/strings.xml`（256 行）比 `values/strings.xml`（574 行）缺约 280 个 key，设置、帮助、卫星详情、DOP/TTFF、能力卡等界面文案在英文环境下均回退中文。 |
 
 ## 已完成范围
 

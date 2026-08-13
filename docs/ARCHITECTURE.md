@@ -101,12 +101,17 @@ HistoryScreen
 
 ## 导航
 
-`MainActivity` + Navigation Compose。主要入口包括：
+`MainActivity` + Navigation Compose + `ModalNavigationDrawer`，共 11 个目的地：
 
+- **Overview**（`SatelliteOverviewScreen`）— 概览
 - **SatelliteListScreen** — 实时卫星列表（定位中 / 可见 / 搜索中）
-- **AGpsManagerScreen** — 下载、导入、注入、自动更新
+- **SkyChartScreen** — 交互式天空图
+- **PositioningScreen** — GPS L1 C/A 本地定位与伪距
+- **ReceiverDiagnosticsScreen** — DOP/TTFF/时钟/能力/电文/天线，RINEX 导出
 - **HistoryScreen** — 历史快照
-- 另有天空图、帮助等屏幕（见 `ui/screens/`）
+- **NmeaScreen**、**NavigationMessageScreen**、**AGpsManagerScreen**、**HelpScreen**、**SettingsScreen**
+
+屏幕均位于 `ui/screens/`，按功能分子目录（`satellite/`、`skychart/`、`diagnostics/` 等）。
 
 ## 关键目录（精简）
 
@@ -145,7 +150,7 @@ app/src/main/java/com/example/gpstest/
 | 强依赖 LocationManager 的 DataSource 全链路 | 平台回调集成                    |
 | `AGpsUpdateWorker` 端到端                   | 由编排逻辑与 VM/Repo 测间接覆盖 |
 
-测试框架：JUnit 4；命令：`./gradlew test`。命名与包镜像约定见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
+测试框架：JUnit 4 + MockK + Turbine + kotlinx-coroutines-test + OkHttp MockWebServer；命令：`./gradlew test`。命名与包镜像约定见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
 
 ## 设计原则（摘要）
 

@@ -46,6 +46,7 @@
 - **极坐标天空图**：以雷达图形式可视化卫星方位角和高度角
 - **交互选择**：点击天空图上的卫星标记查看详细数据
 - **星座颜色标识**：不同星座使用不同颜色区分
+- **交互控制**：北向上模式、缩放/平移、冻结视图
 
 ### 精度因子 (DOP)
 
@@ -73,6 +74,15 @@
 - **定位精度**：水平精度和垂直精度
 - **气压辅助**：使用气压计提高海拔测量精度
 
+### 专业 GNSS 功能
+
+- **GPS L1 C/A 本地定位**：从原始测量推导伪距，设备本地解算位置（`PositionSolver`）
+- **RINEX 3.x 导出**：观测与导航文件导出，支持系统分享
+- **导航电文**：GPS LNAV 电文解析与监视
+- **天线信息**：天线相位中心（PCO/PCV）与设备能力查询展示
+- **NMEA 监听**：NMEA 语句实时解析、监视与导出
+- **完整载波相位**：载波周期、ADR（累积距离变化率）与周期滑动状态展示
+
 ### Shizuku 支持
 
 - **状态检测**：检测 Shizuku 是否运行及权限状态
@@ -91,9 +101,9 @@
 
 ### 历史记录
 
-- **卫星历史快照**：自动定期保存卫星状态快照（每 60 秒）
-- **数据持久化**：使用 DataStore Preferences + kotlinx-serialization JSON
-- **历史浏览**：查看历史卫星分布和信号强度
+- **卫星历史快照**：自动定期保存卫星状态快照（默认每 60 秒；间隔、上限、保留天数可在设置中配置）
+- **数据持久化**：Room 数据库主存储，首次启动自动从旧 DataStore JSON 一次性迁移
+- **历史浏览**：查看历史卫星分布和信号强度，趋势图表与 CSV 导出/分享
 
 ### 帮助系统
 
@@ -106,13 +116,19 @@
 
 ## 导航
 
-应用采用 **导航抽屉（Navigation Drawer）**，包含五个页面：
+应用采用 **导航抽屉（Navigation Drawer）**，共 11 个页面：
 
+- **概览** — 卫星与定位状态总览
 - **卫星列表** — 实时卫星数据、定位信息、TTFF、DOP、时钟、星座健康概览
-- **天空图** — 卫星位置极坐标可视化
+- **天空图** — 卫星位置极坐标可视化（北向上、缩放、冻结）
+- **本地定位** — GPS L1 C/A 伪距与设备本地解算位置
+- **接收机诊断** — DOP/TDOP/GDOP、时钟、设备能力、导航电文、天线信息，RINEX 导出
+- **历史记录** — 卫星状态快照、趋势图表与 CSV 导出
+- **NMEA** — NMEA 语句实时监听与导出
+- **导航电文** — GPS LNAV 电文监视
 - **A-GPS 管理** — A-GPS 下载、注入、定时更新配置
-- **历史记录** — 查看已保存的卫星状态快照
 - **帮助** — 功能说明和参考指南
+- **设置** — 深色模式、NMEA 开关、快照策略
 
 ## 技术栈
 
@@ -131,9 +147,11 @@
 | **序列化** | kotlinx-serialization-json | 1.7.3 |
 | **DI** | 手动注入（Factory 模式） | — |
 | **网络** | OkHttp | 4.12.0 |
-| **存储** | DataStore Preferences | 1.1.1 |
+| **存储** | Room（历史快照，KSP） | 2.6.1 |
+| **存储** | DataStore Preferences（设置） | 1.1.1 |
 | **后台任务** | WorkManager | 2.10.0 |
 | **权限增强** | Shizuku API | 13.1.5 |
+| **测试** | JUnit 4 + MockK + Turbine + MockWebServer | — |
 | **代码风格** | Kotlin official | — |
 | **代码检查** | ktlint（android 模式） | 1.5.0 |
 
@@ -141,36 +159,30 @@
 
 ```
 app/src/main/java/com/example/gpstest/
-├── MainActivity.kt                # 唯一 Activity，Compose 入口，DI 装配，权限，导航
-├── viewmodel/                     # ViewModel
-│   ├── SatelliteViewModel.kt      # GNSS 数据收集、信号历史、TTFF、自动快照、DOP
-│   └── AGpsViewModel.kt           # A-GPS 下载/注入生命周期，WorkManager 调度
+├── GpsTestApplication.kt / AppDependencies.kt  # 应用入口与手动 DI 组合根
+├── MainActivity.kt                # 唯一 Activity，Compose 入口，DI 装配，权限，抽屉导航
+├── viewmodel/                     # SatelliteViewModel, AGpsViewModel,
+│                                  #   NavigationMessageViewModel, NmeaViewModel, SettingsViewModel
 ├── domain/                        # 领域层
-│   ├── model/                     # GnssData, GnssSatellite, Constellation, LocationInfo,
-│   │                              #   GnssClockData, DopInfo, AGpsStatus, AGpsSettings,
-│   │                              #   SatelliteHistory, SatelliteGroup
-│   ├── repository/                # 仓库接口 + Impl 实现
-│   │   ├── GnssRepository.kt / GnssRepositoryImpl.kt
-│   │   ├── AGpsRepository.kt / AGpsRepositoryImpl.kt
-│   │   └── SatelliteHistoryRepository.kt / SatelliteHistoryRepositoryImpl.kt
-│   └── util/                      # DopCalculator（4×4 Gauss-Jordan 矩阵求逆）
+│   ├── model/                     # GnssData, GnssSatellite, Constellation, DopInfo,
+│   │                              #   GnssCapabilitiesInfo, AntennaInfo, NavigationMessageFrame,
+│   │                              #   NmeaSentence, PositionSolution, Pseudorange, SatelliteHistory 等
+│   ├── ephemeris/                 # GPS LNAV 电文解析/存储、卫星传播、RINEX 导航解析
+│   ├── export/                    # RinexWriter（RINEX 3.x 导出）
+│   ├── repository/                # 仓库接口 + Impl 实现（Gnss / AGps / SatelliteHistory）
+│   └── util/                      # DopCalculator, PositionSolver, PseudorangeCalculator, NmeaParser 等
 ├── data/                          # 数据层
-│   ├── source/                    # GnssDataSource, AGpsDataSource, ShizukuHelper
-│   │                              #   (Interface + Impl)
-│   ├── local/                     # SatelliteHistoryDataStore, AGpsSettingsStore,
-│   │                              #   AGpsFileHandler (Interface + Impl)
+│   ├── source/                    # GnssPlatformSource, GnssAcquisitionSession, AGpsDownloader,
+│   │                              #   DumpsysParser, ShizukuHelper (Interface + Impl)
+│   ├── local/                     # RoomSatelliteHistoryStore, SatelliteHistoryPersistence,
+│   │                              #   SettingsStore, RinexSessionRecorder, 导出 Helper 等
 │   └── validator/                 # XtraDataValidator
 ├── service/                       # AGpsUpdateWorker (WorkManager CoroutineWorker)
 └── ui/                            # 表现层
-    ├── screens/                   # 页面（各页面独立子包）
-    │   ├── satellite/             # SatelliteListScreen
-    │   ├── skychart/              # SkyChartScreen + SkyChartView + SkyChartLegend
-    │   ├── agps/                  # AGpsManagerScreen
-    │   ├── history/               # HistoryScreen
-    │   └── help/                  # HelpScreen
-    ├── components/                # 可复用组件（SatelliteCard, SignalChart,
-    │                              #   LocationCard, DopCard, ClockInfoCard,
-    │                              #   TtffCard, ConstellationHealthSummaryCard 等 15 个）
+    ├── screens/                   # overview/, satellite/, skychart/, positioning/, diagnostics/,
+    │                              #   history/, nmea/, navigation/, agps/, help/, settings/
+    ├── components/                # 25 个可复用组件（SatelliteCard, SignalChart, LocationCard,
+    │                              #   DopCard, ClockInfoCard, SkyChartView 等）
     └── theme/                     # Color, Type, Theme
 ```
 
@@ -187,9 +199,9 @@ data layer ──→ domain layer ──→ presentation layer
 
 **关键数据管线**：
 
-- **GNSS**：Android 平台回调 (GnssStatus + GnssMeasurements + Location + barometer) → `callbackFlow` merge → `Flow<GnssData>` → `GnssRepositoryImpl` → `SatelliteViewModel` → `StateFlow<SatelliteUiState>` → `collectAsState()` → UI
+- **GNSS**：Android 平台回调 (GnssStatus + GnssMeasurements + Location + barometer) → `callbackFlow` merge → `GnssAcquisitionSession`（`shareIn` 多播，统一 `Result` 包装）→ `GnssRepositoryImpl` → ViewModels → `StateFlow` → `collectAsState()` → UI
 - **A-GPS**：用户操作 / WorkManager 触发 → `AGpsViewModel` → `AGpsRepositoryImpl` 协调下载 (OkHttp) → 验证 (`XtraDataValidator`) → 注入 (`LocationManager.sendExtraCommand`)。多 URL 回退：用户 URL → 3 个 Qualcomm izatcloud 默认地址。
-- **历史**：`SatelliteViewModel.maybeSaveSnapshot()` (每 60s) → `SatelliteHistoryRepositoryImpl` → `SatelliteHistoryDataStore` (DataStore + JSON) → `StateFlow` → `HistoryScreen`
+- **历史**：`SatelliteViewModel.maybeSaveSnapshot()` (可配置间隔，默认 60s) → `SatelliteHistoryRepositoryImpl` → `SatelliteHistoryPersistence`（Room 主存储 + 旧 DataStore 一次性迁移）→ `StateFlow` → `HistoryScreen`
 
 **状态管理**：`MutableStateFlow` 在 ViewModel 中，暴露为只读 `StateFlow`。UI sealed states：
 - `SatelliteUiState`：Loading → PermissionRequired → Success(...) → Error(message)
@@ -217,25 +229,21 @@ data layer ──→ domain layer ──→ presentation layer
 
 ## 测试
 
-**框架**：JUnit 4.13.2。无 mocking 库，无 Robolectric，无 Truth。
+**框架**：JUnit 4 + MockK + Turbine + kotlinx-coroutines-test + OkHttp MockWebServer。无 Robolectric。
 
-**范围**：9 个测试文件，共 151 个单元测试，覆盖领域层与数据校验层：
+**范围**：46 个测试文件、约 420 个用例，覆盖领域层、数据层、ViewModel 与部分 UI 状态逻辑：
 
-| 测试文件 | 用例数 | 说明 |
-|----------|--------|------|
-| `domain/model/GnssSatelliteTest` | 36 | 卫星属性、星座判定、显示名称 |
-| `domain/model/SatelliteHistoryTest` | 14 | 历史快照数据模型 |
-| `domain/model/ConstellationTest` | 19 | 星座类型映射与短名 |
-| `domain/model/SatelliteDisplayNameTest` | 12 | 卫星显示名称生成 |
-| `domain/model/GnssClockDataTest` | 11 | 时钟偏差与漂移计算 |
-| `domain/model/GnssDataTest` | 11 | GNSS 聚合数据模型 |
-| `domain/model/DopInfoTest` | 10 | DOP 质量等级判定 |
-| `domain/util/DopCalculatorTest` | 10 | DOP 矩阵运算（PDOP/HDOP/VDOP） |
-| `data/validator/XtraDataValidatorTest` | 28 | XTRA 数据完整性与格式校验 |
+| 层 | 覆盖内容 |
+|----|----------|
+| `domain/`（25 文件） | 模型计算属性、`DopCalculator`、`PositionSolver`、伪距计算、NMEA 解析、RINEX 导出、GPS LNAV 电文、`AGpsRepositoryImpl` |
+| `data/`（12 文件） | `SatelliteHistoryPersistence`（Room 迁移）、`GnssAcquisitionSession`/`GnssEventFusion`、A-GPS 下载（MockWebServer）、`XtraDataValidator`、`DumpsysParser`、星历/编解码 |
+| `viewmodel/`（3 文件） | `SatelliteViewModel`、`AGpsViewModel`、`NavigationMessageViewModel`（MockK + Turbine） |
+| `ui/`（5 文件） | 天空图数学/变换、`FixStatusSummaryState`、`ReceiverDiagnosticsState`、帮助指南 |
+| 其他 | `AppDependenciesTest` |
 
-**测试命名**：反引号描述性名称，如 `` `quality is EXCELLENT when pdop less than 1` ``。直接实例化 data class，断言计算属性，无测试基类，无 `@Before`/`@After`。
+**测试命名**：反引号描述性名称，如 `` `quality is EXCELLENT when pdop less than 1` ``。直接实例化 data class 断言计算属性；ViewModel/数据源用 MockK 与虚拟协程调度器。无测试基类。
 
-**未测试**：ViewModels、DataSources、Repositories（除领域逻辑外）、UI/屏幕、Services、`AGpsUpdateWorker`、`ShizukuHelper`、`AGpsDownloader`。
+**未测试**：Compose UI 渲染/交互、`AGpsUpdateWorker`（依赖注入不可测）、`GnssPlatformSourceImpl`（平台绑定）。详见 `TODO.md`「验证与质量待办」。
 
 ## CI/CD
 
