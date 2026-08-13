@@ -253,4 +253,35 @@
     <string name="help_agps_custom_url_desc">Use only encrypted download URLs from trusted providers. Data from unknown sources can be invalid, tampered with, or unsuitable for the device.</string>
     <string name="help_privileged_diagnostics_title">Shizuku and root diagnostics</string>
     <string name="help_privileged_diagnostics_desc">Shizuku and root are optional extensions for advanced diagnostics. Missing authorization does not affect normal satellite monitoring; ADB authorization and root access are different, and ADB does not grant highest system privileges.</string>
+
+    <!-- GNSS Capabilities -->
+    <string name="gnss_capabilities_title">Device GNSS capabilities</string>
+    <string name="cap_hardware_model">Hardware model</string>
+    <string name="cap_hardware_year">Hardware year</string>
+    <string name="cap_measurements">Raw measurements</string>
+    <string name="cap_navigation_messages">Navigation messages</string>
+    <string name="cap_antenna_info">Antenna info</string>
+    <string name="cap_accumulated_delta_range">Accumulated delta range</string>
+    <string name="cap_measurement_corrections">Measurement corrections</string>
+    <string name="cap_measurement_correlation_vectors">Measurement correlation vectors</string>
+    <string name="cap_supported">Supported</string>
+    <string name="cap_unsupported">Unsupported</string>
+    <string name="cap_unknown">Unknown</string>
+
+    <!-- Capability probe (G6 declare vs observe) -->
+    <string name="cap_declared">Declared</string>
+    <string name="cap_observed_label">Observed</string>
+    <string name="cap_probe_observed">Seen</string>
+    <string name="cap_probe_not_observed">Not seen</string>
+    <string name="cap_probe_observing_seconds">Observing (%1$ds)</string>
+    <string name="cap_probe_not_applicable">N/A</string>
+    <string name="cap_probe_unknown">Unknown</string>
+    <string name="cap_diag_supported_observed">Declared supported; data observed</string>
+    <string name="cap_diag_supported_observing">Declared supported; waiting for data…</string>
+    <string name="cap_diag_supported_not_observed">Declared supported, but nothing observed in 30s. Possible causes: OEM over-claim, power saving, poor sky view</string>
+    <string name="cap_diag_unsupported">Device does not support this; empty UI is expected</string>
+    <string name="cap_diag_unknown_observed">Capability query unavailable or inconsistent; data was observed</string>
+    <string name="cap_diag_unknown_observing">Cannot confirm declared support; observing…</string>
+    <string name="cap_diag_unknown_not_observed">Cannot confirm declared support; nothing observed in 30s</string>
+    <string name="cap_diag_not_listening">Start GNSS listening to run observation</string>
 </resources>

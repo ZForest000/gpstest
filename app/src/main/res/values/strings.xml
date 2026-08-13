@@ -433,6 +433,23 @@
     <string name="cap_unsupported">不支持</string>
     <string name="cap_unknown">未知</string>
 
+    <!-- Capability probe (G6 声明 vs 实测) -->
+    <string name="cap_declared">声明</string>
+    <string name="cap_observed_label">实测</string>
+    <string name="cap_probe_observed">已观测</string>
+    <string name="cap_probe_not_observed">未观测</string>
+    <string name="cap_probe_observing_seconds">观察中 (%1$d秒)</string>
+    <string name="cap_probe_not_applicable">不适用</string>
+    <string name="cap_probe_unknown">未知</string>
+    <string name="cap_diag_supported_observed">声明支持，已观测到数据</string>
+    <string name="cap_diag_supported_observing">声明支持，正在等待数据…</string>
+    <string name="cap_diag_supported_not_observed">声明支持，但 30 秒内未观测到。可能原因：OEM 声明虚高、省电限制、无天空视野等</string>
+    <string name="cap_diag_unsupported">设备不支持，对应区域为空属正常</string>
+    <string name="cap_diag_unknown_observed">能力查询不可用或与声明不一致，但已观测到数据</string>
+    <string name="cap_diag_unknown_observing">无法确认声明支持情况，正在观察…</string>
+    <string name="cap_diag_unknown_not_observed">无法确认声明支持情况，30 秒内未观测到数据</string>
+    <string name="cap_diag_not_listening">开始 GNSS 监听后进行实测</string>
+
     <!-- Antenna phase center (G3) -->
     <string name="antenna_info_title">天线相位中心</string>
     <string name="antenna_carrier_format">载波频率：%1$.3f MHz</string>
