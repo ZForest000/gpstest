@@ -6,6 +6,7 @@
 
 ### Added
 
+- 接收机诊断页新增 GNSS 能力声明 vs 实测对照：原始测量 / 导航电文 / 天线信息三项在 30 秒观察窗内展示「声明 | 实测」与诊断文案，帮助判断数据为空的原因（G6）。
 - 工程文档：`CONTRIBUTING.md`、`CHANGELOG.md`、`docs/ARCHITECTURE.md`
 
 ## [1.0.0] - 2026-07-18
