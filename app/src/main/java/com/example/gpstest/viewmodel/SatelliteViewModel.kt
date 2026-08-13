@@ -1,6 +1,7 @@
 package com.example.gpstest.viewmodel
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.gpstest.data.local.ExternalGpsEphemerisProvider
@@ -14,18 +15,23 @@ import com.example.gpstest.domain.ephemeris.GpsPositionObservationBuilder
 import com.example.gpstest.domain.export.RinexEpoch
 import com.example.gpstest.domain.model.AntennaInfo
 import com.example.gpstest.domain.model.AppSettings
+import com.example.gpstest.domain.model.CapabilityEvidence
+import com.example.gpstest.domain.model.CapabilityProbeRow
 import com.example.gpstest.domain.model.DopInfo
 import com.example.gpstest.domain.model.GnssCapabilitiesInfo
 import com.example.gpstest.domain.model.GnssClockData
 import com.example.gpstest.domain.model.GnssSatellite
 import com.example.gpstest.domain.model.LocationInfo
 import com.example.gpstest.domain.model.PositionSolution
+import com.example.gpstest.domain.model.ProbeOutcome
 import com.example.gpstest.domain.model.SatelliteGroup
 import com.example.gpstest.domain.model.SatelliteHistorySnapshot
 import com.example.gpstest.domain.repository.GnssRepository
 import com.example.gpstest.domain.repository.SatelliteHistoryRepository
+import com.example.gpstest.domain.util.CapabilityProbeEvaluator
 import com.example.gpstest.domain.util.DopCalculator
 import com.example.gpstest.domain.util.PositionSolver
+import com.example.gpstest.domain.util.anyMeasurementEvidence
 import com.example.gpstest.ui.components.SignalReading
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,6 +56,7 @@ class SatelliteViewModel(
     private val historyRepository: SatelliteHistoryRepository? = null,
     private val settingsStore: SettingsStore? = null,
     private val externalEphemerisProvider: ExternalGpsEphemerisProvider? = null,
+    private val elapsedRealtime: () -> Long = SystemClock::elapsedRealtime,
 ) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow<SatelliteUiState>(SatelliteUiState.Loading)
     val uiState: StateFlow<SatelliteUiState> = _uiState.asStateFlow()
@@ -70,6 +77,16 @@ class SatelliteViewModel(
 
     private val _gnssCapabilities = MutableStateFlow<GnssCapabilitiesInfo?>(null)
     val gnssCapabilities: StateFlow<GnssCapabilitiesInfo?> = _gnssCapabilities.asStateFlow()
+
+    private val _capabilityProbes = MutableStateFlow<List<CapabilityProbeRow>>(emptyList())
+    val capabilityProbes: StateFlow<List<CapabilityProbeRow>> = _capabilityProbes.asStateFlow()
+
+    private var probeListeningStarted = false
+    private var probeStartElapsedRealtimeMs = 0L
+    private var measurementsSeen = false
+    private var navigationMessagesSeen = false
+    private var antennaInfoSeen = false
+    private var probeTickerJob: Job? = null
 
     private val _antennaInfos = MutableStateFlow<List<AntennaInfo>>(emptyList())
     val antennaInfos: StateFlow<List<AntennaInfo>> = _antennaInfos.asStateFlow()
@@ -98,6 +115,11 @@ class SatelliteViewModel(
     private val maxDopHistorySize = 60
     private val externalEphemerisRefreshIntervalMs = 6 * 60 * 60 * 1000L
 
+    private companion object {
+        const val PROBE_TICK_INTERVAL_MS = 1_000L
+        const val PROBE_TICK_LIMIT = 31
+    }
+
     init {
         loadHistory()
         loadCapabilities()
@@ -122,7 +144,58 @@ class SatelliteViewModel(
             } catch (e: Exception) {
                 _gnssCapabilities.value = null
             }
+            recomputeCapabilityProbes()
         }
+    }
+
+    // --- 能力实测证据（声明 vs 实测对照）---
+
+    private fun resetCapabilityProbeSession() {
+        probeListeningStarted = true
+        probeStartElapsedRealtimeMs = elapsedRealtime()
+        measurementsSeen = false
+        navigationMessagesSeen = false
+        antennaInfoSeen = false
+        recomputeCapabilityProbes()
+        startProbeTicker()
+    }
+
+    private fun recomputeCapabilityProbes() {
+        val elapsed =
+            if (probeListeningStarted) {
+                (elapsedRealtime() - probeStartElapsedRealtimeMs).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+        _capabilityProbes.value =
+            CapabilityProbeEvaluator.evaluate(
+                capabilities = _gnssCapabilities.value,
+                evidence =
+                    CapabilityEvidence(
+                        listeningStarted = probeListeningStarted,
+                        elapsedMs = elapsed,
+                        measurementsSeen = measurementsSeen,
+                        navigationMessagesSeen = navigationMessagesSeen,
+                        antennaInfoSeen = antennaInfoSeen,
+                    ),
+            )
+    }
+
+    // 有界 ticker：最多 31 拍（30 秒 + 1 次结算），保证测试的 advanceUntilIdle 必然终止；
+    // 生产环境中所有行离开 OBSERVING 时提前退出。
+    private fun startProbeTicker() {
+        probeTickerJob?.cancel()
+        probeTickerJob =
+            viewModelScope.launch {
+                var ticks = 0
+                while (isActive && probeListeningStarted && ticks < PROBE_TICK_LIMIT) {
+                    recomputeCapabilityProbes()
+                    if (_capabilityProbes.value.none { it.observed == ProbeOutcome.OBSERVING }) break
+                    delay(PROBE_TICK_INTERVAL_MS)
+                    ticks++
+                }
+                recomputeCapabilityProbes()
+            }
     }
 
     fun startListening() {
@@ -135,6 +208,7 @@ class SatelliteViewModel(
         _localPositionDiagnostics.value = null
         ephemerisStore.clear()
         ephemerides.clear()
+        resetCapabilityProbeSession()
 
         externalEphemerisProvider?.let { provider ->
             externalEphemerisJob =
@@ -155,6 +229,10 @@ class SatelliteViewModel(
             viewModelScope.launch {
                 try {
                     repository.getNavigationMessages().collect { frame ->
+                        if (!navigationMessagesSeen) {
+                            navigationMessagesSeen = true
+                            recomputeCapabilityProbes()
+                        }
                         ephemerisStore.add(frame)?.let { ephemeris -> ephemerides[ephemeris.svid] = ephemeris }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -169,6 +247,10 @@ class SatelliteViewModel(
                 try {
                     repository.getAntennaInfos().collect { list ->
                         _antennaInfos.value = list
+                        if (!antennaInfoSeen && list.isNotEmpty()) {
+                            antennaInfoSeen = true
+                            recomputeCapabilityProbes()
+                        }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -182,6 +264,10 @@ class SatelliteViewModel(
                 try {
                     repository.getGnssData().collect { gnssData ->
                         val satellites = gnssData.satellites
+                        if (!measurementsSeen && satellites.anyMeasurementEvidence()) {
+                            measurementsSeen = true
+                            recomputeCapabilityProbes()
+                        }
                         val grouped = satellites.groupBy { it.group }
                         val usedInFixList = grouped[SatelliteGroup.USED_IN_FIX].orEmpty()
                         val dopInfo = DopCalculator.calculate(usedInFixList)
@@ -344,6 +430,8 @@ class SatelliteViewModel(
         antennaJob?.cancel()
         navigationJob?.cancel()
         externalEphemerisJob?.cancel()
+        probeTickerJob?.cancel()
+        probeListeningStarted = false
         _antennaInfos.value = emptyList()
         super.onCleared()
     }

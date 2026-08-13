@@ -1,11 +1,15 @@
 package com.example.gpstest.viewmodel
 
 import android.app.Application
+import com.example.gpstest.domain.model.AntennaInfo
+import com.example.gpstest.domain.model.CapabilityKey
 import com.example.gpstest.domain.model.Constellation
 import com.example.gpstest.domain.model.GnssData
 import com.example.gpstest.domain.model.GnssSatellite
 import com.example.gpstest.domain.model.LocationInfo
 import com.example.gpstest.domain.model.MultipathIndicator
+import com.example.gpstest.domain.model.NavigationMessageFrame
+import com.example.gpstest.domain.model.ProbeOutcome
 import com.example.gpstest.domain.model.SatelliteHistorySnapshot
 import com.example.gpstest.domain.repository.GnssRepository
 import com.example.gpstest.domain.repository.SatelliteHistoryRepository
@@ -14,6 +18,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -46,6 +51,8 @@ class SatelliteViewModelTest {
         usedInFix: Boolean = true,
         azimuthDegrees: Float = 0f,
         elevationDegrees: Float = 45f,
+        measurementState: Int? = null,
+        measurementCn0DbHz: Double? = null,
     ): GnssSatellite =
         GnssSatellite(
             svid = svid,
@@ -62,6 +69,32 @@ class SatelliteViewModelTest {
             dopplerShiftHz = null,
             timeNanos = 0L,
             multipathIndicator = MultipathIndicator.NOT_DETECTED,
+            measurementState = measurementState,
+            measurementCn0DbHz = measurementCn0DbHz,
+        )
+
+    private fun makeAntennaInfo(): AntennaInfo =
+        AntennaInfo(
+            carrierFrequencyMHz = 1575.42,
+            pcoXMm = 0.0,
+            pcoYMm = 0.0,
+            pcoZMm = 0.0,
+            pcoXUncertaintyMm = 1.0,
+            pcoYUncertaintyMm = 1.0,
+            pcoZUncertaintyMm = 1.0,
+            pcvSummary = null,
+        )
+
+    private fun makeFrame(): NavigationMessageFrame =
+        NavigationMessageFrame(
+            constellation = Constellation.GPS,
+            svid = 1,
+            type = 1,
+            status = 0,
+            messageId = 1,
+            submessageId = 0,
+            data = byteArrayOf(0x22.toByte()),
+            timestampMs = 0L,
         )
 
     private fun makeLocation(): LocationInfo =
@@ -398,5 +431,149 @@ class SatelliteViewModelTest {
             advanceUntilIdle()
 
             coVerify(exactly = 0) { historyRepository.saveSnapshot(any()) }
+        }
+
+    // --- 能力实测证据（声明 vs 实测对照）---
+
+    @Test
+    fun `capabilityProbes show NOT_LISTENING before start and OBSERVING after`() =
+        runTest(testDispatcher) {
+            val repository: GnssRepository = mockk()
+            every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
+            every { repository.getNavigationMessages() } returns emptyFlow()
+            every { repository.getAntennaInfos() } returns flowOf(emptyList())
+            val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
+            every { historyRepository.historySnapshots } returns flowOf(emptyList())
+
+            val viewModel = SatelliteViewModel(application, repository, historyRepository)
+            advanceUntilIdle()
+            val before = viewModel.capabilityProbes.value
+            assertEquals(3, before.size)
+            assertTrue("监听前实测应为 UNKNOWN", before.all { it.observed == ProbeOutcome.UNKNOWN })
+
+            viewModel.startListening()
+            advanceUntilIdle()
+
+            val probes = viewModel.capabilityProbes.value
+            assertEquals(3, probes.size)
+            assertTrue(probes.all { it.observed == ProbeOutcome.OBSERVING })
+        }
+
+    @Test
+    fun `capabilityProbes marks MEASUREMENTS OBSERVED after measurement-bearing data`() =
+        runTest(testDispatcher) {
+            val dataFlow = MutableSharedFlow<GnssData>(extraBufferCapacity = 10)
+            val repository: GnssRepository = mockk()
+            every { repository.getGnssData() } returns dataFlow
+            every { repository.getNavigationMessages() } returns emptyFlow()
+            every { repository.getAntennaInfos() } returns flowOf(emptyList())
+            val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
+            every { historyRepository.historySnapshots } returns flowOf(emptyList())
+
+            val viewModel = SatelliteViewModel(application, repository, historyRepository)
+            viewModel.startListening()
+            advanceUntilIdle()
+
+            dataFlow.emit(GnssData(listOf(makeSatellite(measurementState = 1))))
+            advanceUntilIdle()
+
+            val measurements =
+                viewModel.capabilityProbes.value.first { it.key == CapabilityKey.MEASUREMENTS }
+            assertEquals(ProbeOutcome.OBSERVED, measurements.observed)
+        }
+
+    @Test
+    fun `capabilityProbes marks ANTENNA_INFO OBSERVED on non-empty list`() =
+        runTest(testDispatcher) {
+            val repository: GnssRepository = mockk()
+            every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
+            every { repository.getNavigationMessages() } returns emptyFlow()
+            every { repository.getAntennaInfos() } returns flowOf(listOf(makeAntennaInfo()))
+            val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
+            every { historyRepository.historySnapshots } returns flowOf(emptyList())
+
+            val viewModel = SatelliteViewModel(application, repository, historyRepository)
+            viewModel.startListening()
+            advanceUntilIdle()
+
+            val antenna =
+                viewModel.capabilityProbes.value.first { it.key == CapabilityKey.ANTENNA_INFO }
+            assertEquals(ProbeOutcome.OBSERVED, antenna.observed)
+        }
+
+    @Test
+    fun `capabilityProbes marks NAVIGATION_MESSAGES OBSERVED on first frame`() =
+        runTest(testDispatcher) {
+            val repository: GnssRepository = mockk()
+            every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
+            every { repository.getNavigationMessages() } returns flowOf(makeFrame())
+            every { repository.getAntennaInfos() } returns flowOf(emptyList())
+            val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
+            every { historyRepository.historySnapshots } returns flowOf(emptyList())
+
+            val viewModel = SatelliteViewModel(application, repository, historyRepository)
+            viewModel.startListening()
+            advanceUntilIdle()
+
+            val nav =
+                viewModel.capabilityProbes.value.first { it.key == CapabilityKey.NAVIGATION_MESSAGES }
+            assertEquals(ProbeOutcome.OBSERVED, nav.observed)
+        }
+
+    @Test
+    fun `capabilityProbes settle to NOT_OBSERVED after 30s window`() =
+        runTest(testDispatcher) {
+            var fakeElapsed = 0L
+            val repository: GnssRepository = mockk()
+            every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
+            every { repository.getNavigationMessages() } returns emptyFlow()
+            every { repository.getAntennaInfos() } returns flowOf(emptyList())
+            val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
+            every { historyRepository.historySnapshots } returns flowOf(emptyList())
+
+            val viewModel =
+                SatelliteViewModel(
+                    application,
+                    repository,
+                    historyRepository,
+                    elapsedRealtime = { fakeElapsed },
+                )
+            viewModel.startListening()
+            // 窗口已满后再推进 ticker，避免 ticker 在窗口内耗尽 31 拍提前退出
+            fakeElapsed = 30_000L
+            advanceUntilIdle()
+
+            val probes = viewModel.capabilityProbes.value
+            assertTrue(probes.all { it.observed == ProbeOutcome.NOT_OBSERVED })
+            assertTrue(probes.all { it.remainingMs == null })
+        }
+
+    @Test
+    fun `capabilityProbes reset evidence on restart`() =
+        runTest(testDispatcher) {
+            val dataFlow = MutableSharedFlow<GnssData>(extraBufferCapacity = 10)
+            val repository: GnssRepository = mockk()
+            every { repository.getGnssData() } returns dataFlow
+            every { repository.getNavigationMessages() } returns emptyFlow()
+            every { repository.getAntennaInfos() } returns flowOf(emptyList())
+            val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
+            every { historyRepository.historySnapshots } returns flowOf(emptyList())
+
+            val viewModel = SatelliteViewModel(application, repository, historyRepository)
+            viewModel.startListening()
+            advanceUntilIdle()
+            dataFlow.emit(GnssData(listOf(makeSatellite(measurementState = 1))))
+            advanceUntilIdle()
+
+            val measurements =
+                viewModel.capabilityProbes.value.first { it.key == CapabilityKey.MEASUREMENTS }
+            assertEquals(ProbeOutcome.OBSERVED, measurements.observed)
+
+            viewModel.startListening()
+            advanceUntilIdle()
+
+            val afterRestart =
+                viewModel.capabilityProbes.value.first { it.key == CapabilityKey.MEASUREMENTS }
+            assertEquals(ProbeOutcome.OBSERVING, afterRestart.observed)
         }
 }
