@@ -511,8 +511,10 @@ class GnssPlatformSourceImpl(
                 }
 
             try {
-                lm.gnssAntennaInfos?.let { initial ->
-                    trySend(mapAntennaInfos(initial))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    lm.gnssAntennaInfos?.let { initial ->
+                        trySend(mapAntennaInfos(initial))
+                    }
                 }
                 lm.registerAntennaInfoListener(context.mainExecutor, listener)
             } catch (e: SecurityException) {
