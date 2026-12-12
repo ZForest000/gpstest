@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.example.gpstest.R
 import com.example.gpstest.domain.model.AGpsStatus
 import com.example.gpstest.domain.model.DataStatus
+import com.example.gpstest.domain.model.InjectionType
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -53,11 +54,31 @@ fun AGpsStatusCard(
                 status = status.almanacStatus,
             )
 
-            val injectionTime = status.lastInjectionTime ?: status.lastUpdateTime
-            if (injectionTime != null) {
+            status.lastRequest?.let { request ->
+                Spacer(modifier = Modifier.height(8.dp))
+                val label =
+                    when (request.type) {
+                        InjectionType.TIME -> R.string.time_sync
+                        InjectionType.CLEAR -> R.string.clear_agps_data
+                        InjectionType.XTRA -> R.string.agps_xtra_kind
+                        InjectionType.EPHEMERIS -> R.string.ephemeris
+                        InjectionType.ALMANAC -> R.string.almanac
+                    }
+                Text(
+                    text =
+                        stringResource(
+                            R.string.agps_last_request,
+                            stringResource(label),
+                            formatTime(request.submittedAtMillis),
+                        ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            status.receiverObservationTime?.let { observedAt ->
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = stringResource(R.string.last_injection_time, formatTime(injectionTime)),
+                    text = stringResource(R.string.agps_observed_at, formatTime(observedAt)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -115,10 +136,10 @@ private fun getStatusColor(status: DataStatus) =
 @Composable
 private fun getStatusText(status: DataStatus) =
     when (status) {
-        DataStatus.VALID -> stringResource(R.string.status_valid)
-        DataStatus.PARTIAL -> stringResource(R.string.status_partial)
+        DataStatus.VALID -> stringResource(R.string.agps_aid_observed)
+        DataStatus.PARTIAL -> stringResource(R.string.agps_aid_partly_observed)
         DataStatus.EXPIRED -> stringResource(R.string.status_expired)
-        DataStatus.MISSING -> stringResource(R.string.status_missing)
+        DataStatus.MISSING -> stringResource(R.string.agps_aid_not_observed)
         DataStatus.UNKNOWN -> stringResource(R.string.status_unknown)
     }
 

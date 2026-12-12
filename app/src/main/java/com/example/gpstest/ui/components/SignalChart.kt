@@ -12,14 +12,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import com.example.gpstest.domain.model.SignalReading
 import com.example.gpstest.ui.theme.SignalMedium
 import com.example.gpstest.ui.theme.SignalStrong
 import com.example.gpstest.ui.theme.SignalWeak
-
-data class SignalReading(
-    val timestamp: Long,
-    val cn0DbHz: Float,
-)
 
 @Composable
 fun SignalChart(

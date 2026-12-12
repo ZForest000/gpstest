@@ -1,6 +1,5 @@
 package com.example.gpstest.ui.screens.nmea
 
-import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +49,7 @@ import com.example.gpstest.ui.components.GpsCard
 import com.example.gpstest.ui.components.GpsCardDensity
 import com.example.gpstest.ui.components.GpsCardTitle
 import com.example.gpstest.ui.components.PermissionRequiredContent
+import com.example.gpstest.ui.components.rememberFileShareAction
 import com.example.gpstest.viewmodel.NmeaUiState
 import com.example.gpstest.viewmodel.NmeaViewModel
 import java.util.Calendar
@@ -68,7 +68,7 @@ fun NmeaScreen(
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val listState = rememberLazyListState()
-    val shareFailedText = stringResource(R.string.nmea_export_failed)
+    val shareAction = rememberFileShareAction(stringResource(R.string.nmea_export_failed))
     val shareTitle = stringResource(R.string.nmea_share_chooser)
 
     val filtered =
@@ -118,15 +118,15 @@ fun NmeaScreen(
                         )
                     }
                     IconButton(
+                        enabled = !shareAction.busy && uiState.sentences.isNotEmpty(),
                         onClick = {
-                            val ok =
+                            val sentences = viewModel.getExportSentences()
+                            shareAction.launch {
                                 NmeaExportHelper.shareNmea(
                                     context = context,
-                                    sentences = viewModel.getExportSentences(),
+                                    sentences = sentences,
                                     chooserTitle = shareTitle,
                                 )
-                            if (!ok) {
-                                Toast.makeText(context, shareFailedText, Toast.LENGTH_SHORT).show()
                             }
                         },
                     ) {

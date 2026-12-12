@@ -1,6 +1,8 @@
 package com.example.gpstest.data.source
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -15,6 +17,10 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.location.OnNmeaMessageListener
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.core.location.LocationManagerCompat
 import com.example.gpstest.domain.model.AntennaInfo
 import com.example.gpstest.domain.model.Constellation
 import com.example.gpstest.domain.model.GnssCapabilitiesInfo
@@ -29,17 +35,38 @@ import com.example.gpstest.domain.model.PseudorangeStatus
 import com.example.gpstest.domain.util.PseudorangeCalculator
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.time.Instant
 
 // dumpsys location 轮询间隔。该命令开销较大（数百 ms），过长则数据陈旧，过短则耗电
 private const val DUMPSYS_POLL_INTERVAL_MS = 5000L
+
+// Bound memory, but make an incomplete raw stream a visible acquisition failure.
+private const val GNSS_CALLBACK_BUFFER_CAPACITY = 256
+
+internal fun <T> ProducerScope<T>.trySendRequired(
+    value: T,
+    streamName: String,
+) {
+    val result = trySend(value)
+    if (result.isFailure && !result.isClosed) {
+        close(IllegalStateException("$streamName callback buffer filled; acquisition data may be incomplete"))
+    }
+}
+
+internal fun normalizeGnssCarrierFrequency(carrierFrequencyHz: Float?): Float? = carrierFrequencyHz?.takeIf { it.isFinite() && it > 0f }
+
+// Android reports RINEX tracking attributes as single ASCII letters, or UNKNOWN.
+internal fun normalizeGnssSignalCode(code: String?): String? = code?.trim()?.uppercase()?.takeIf { it.length == 1 && it[0] in 'A'..'Z' }
 
 /** 每个平台注册的反注册必须独立执行，避免单个 OEM/Binder 异常阻断其余清理。 */
 internal fun runGnssListenerCleanup(vararg actions: () -> Unit) {
@@ -76,12 +103,13 @@ class GnssPlatformSourceImpl(
         get() = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
 
     override fun getAcquisitionEvents(): Flow<GnssAcquisitionEvent> =
-        callbackFlow {
+        callbackFlow<GnssAcquisitionEvent> {
             val speedOfLight = 299_792_458.0 // m/s
 
             val measurementCallback =
                 object : GnssMeasurementsEvent.Callback() {
                     override fun onGnssMeasurementsReceived(event: GnssMeasurementsEvent) {
+                        val receivedAtUtc = Instant.now()
                         val clock = event.clock
                         val clockData =
                             GnssClockData(
@@ -124,13 +152,23 @@ class GnssPlatformSourceImpl(
                             )
                         val newMap = mutableMapOf<GnssSatelliteKey, GnssMeasurementExtras>()
                         for (measurement in event.measurements) {
-                            val key = GnssSatelliteKey(measurement.constellationType, measurement.svid)
                             val carrierFreqHz =
-                                if (measurement.hasCarrierFrequencyHz()) {
-                                    measurement.carrierFrequencyHz.toDouble()
+                                normalizeGnssCarrierFrequency(
+                                    if (measurement.hasCarrierFrequencyHz()) measurement.carrierFrequencyHz else null,
+                                )
+                            val signalCode =
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && measurement.hasCodeType()) {
+                                    normalizeGnssSignalCode(measurement.codeType)
                                 } else {
                                     null
                                 }
+                            val key =
+                                GnssSatelliteKey(
+                                    constellationType = measurement.constellationType,
+                                    svid = measurement.svid,
+                                    carrierFrequencyHz = carrierFreqHz,
+                                    signalCode = signalCode,
+                                )
                             // 多普勒频移 = -伪距率 × 载波频率 / 光速
                             // 负号：卫星接近时伪距率负值 → 多普勒正值（蓝移）
                             val dopplerShift =
@@ -200,7 +238,7 @@ class GnssPlatformSourceImpl(
                                         ),
                                 )
                         }
-                        trySend(GnssAcquisitionEvent.Measurements(clockData, newMap))
+                        trySendRequired(GnssAcquisitionEvent.Measurements(clockData, newMap, receivedAtUtc), "GNSS measurements")
                     }
                 }
 
@@ -235,8 +273,10 @@ class GnssPlatformSourceImpl(
                                         hasEphemeris = status.hasEphemerisData(i),
                                         usedInFix = status.usedInFix(i),
                                         carrierFrequencyHz =
-                                            if (status.hasCarrierFrequencyHz(i)) {
-                                                status.getCarrierFrequencyHz(i)
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                                status.hasCarrierFrequencyHz(i)
+                                            ) {
+                                                normalizeGnssCarrierFrequency(status.getCarrierFrequencyHz(i))
                                             } else {
                                                 null
                                             },
@@ -283,6 +323,7 @@ class GnssPlatformSourceImpl(
                                 speed = if (location.hasSpeed()) location.speed else 0f,
                                 bearing = if (location.hasBearing()) location.bearing else 0f,
                                 timestamp = location.time,
+                                elapsedRealtimeNanos = location.elapsedRealtimeNanos,
                                 verticalAccuracyMeters =
                                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
                                         location.hasVerticalAccuracy()
@@ -310,6 +351,17 @@ class GnssPlatformSourceImpl(
                             )
                         trySend(GnssAcquisitionEvent.Location(locationInfo))
                     }
+
+                    // Android 24–29 dispatches legacy abstract callbacks instead of default methods.
+                    override fun onProviderEnabled(provider: String) = Unit
+
+                    override fun onProviderDisabled(provider: String) = Unit
+
+                    override fun onStatusChanged(
+                        provider: String,
+                        status: Int,
+                        extras: Bundle?,
+                    ) = Unit
                 }
 
             // 气压计海拔使用标准大气压模型（SensorManager.PRESSURE_STANDARD_ATMOSPHERE）
@@ -354,28 +406,43 @@ class GnssPlatformSourceImpl(
             }
 
             try {
-                lm.registerGnssStatusCallback(context.mainExecutor, callback)
-                lm.registerGnssMeasurementsCallback(context.mainExecutor, measurementCallback)
-                lm.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER,
-                    1000L,
-                    0f,
-                    context.mainExecutor,
-                    locationListener,
-                )
+                if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    close(SecurityException("Precise location permission required"))
+                    return@callbackFlow
+                }
+                val mainLooper = Looper.getMainLooper()
+                val mainHandler = Handler(mainLooper)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val executor = context.mainExecutor
+                    check(lm.registerGnssStatusCallback(executor, callback)) { "GNSS status registration failed" }
+                    // Use the AndroidX workaround on early Android 11 builds (before R QPR1).
+                    val measurementsRegistered =
+                        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.R) {
+                            LocationManagerCompat.registerGnssMeasurementsCallback(lm, executor, measurementCallback)
+                        } else {
+                            lm.registerGnssMeasurementsCallback(executor, measurementCallback)
+                        }
+                    if (!measurementsRegistered) Timber.w("Raw measurements unavailable; showing GNSS status only")
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, executor, locationListener)
+                } else {
+                    check(lm.registerGnssStatusCallback(callback, mainHandler)) { "GNSS status registration failed" }
+                    if (!lm.registerGnssMeasurementsCallback(measurementCallback, mainHandler)) {
+                        Timber.w("Raw measurements unavailable; showing GNSS status only")
+                    }
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, locationListener, mainLooper)
+                }
 
-                val pressureSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_PRESSURE)
-                if (pressureSensor != null) {
-                    sensorManager?.registerListener(
-                        pressureListener,
-                        pressureSensor,
-                        SensorManager.SENSOR_DELAY_UI,
-                    )
+                val sensors = sensorManager
+                val pressureSensor = sensors?.getDefaultSensor(Sensor.TYPE_PRESSURE)
+                if (sensors != null &&
+                    pressureSensor != null &&
+                    !sensors.registerListener(pressureListener, pressureSensor, SensorManager.SENSOR_DELAY_UI, mainHandler)
+                ) {
+                    Timber.w("Pressure listener registration failed; continuing without barometric altitude")
                 }
             } catch (e: SecurityException) {
                 cleanupListeners()
                 close(e)
-                awaitClose()
                 return@callbackFlow
             } catch (e: Exception) {
                 cleanupListeners()
@@ -405,7 +472,7 @@ class GnssPlatformSourceImpl(
                 dumpsysJob.cancel()
                 cleanupListeners()
             }
-        }
+        }.buffer(GNSS_CALLBACK_BUFFER_CAPACITY)
 
     override fun getNmeaSentences(): Flow<NmeaSentence> =
         callbackFlow {
@@ -424,14 +491,23 @@ class GnssPlatformSourceImpl(
 
             // API 30 (R) 起新增 Executor 重载；旧重载在 R 上被标记 deprecated。
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    lm.addNmeaListener(context.mainExecutor, listener)
-                } else {
-                    @Suppress("DEPRECATION")
-                    lm.addNmeaListener(listener)
+                if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    close(SecurityException("Precise location permission required"))
+                    return@callbackFlow
                 }
+                val registered =
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        lm.addNmeaListener(context.mainExecutor, listener)
+                    } else {
+                        lm.addNmeaListener(listener, Handler(Looper.getMainLooper()))
+                    }
+                check(registered) { "NMEA listener registration failed" }
             } catch (e: SecurityException) {
-                // 缺少位置权限或设备不支持 NMEA：直接关闭流
+                runGnssListenerCleanup({ lm.removeNmeaListener(listener) })
+                close(e)
+                return@callbackFlow
+            } catch (e: Exception) {
+                runGnssListenerCleanup({ lm.removeNmeaListener(listener) })
                 close(e)
                 return@callbackFlow
             }
@@ -446,7 +522,7 @@ class GnssPlatformSourceImpl(
         }
 
     override fun getNavigationMessages(): Flow<NavigationMessageFrame> =
-        callbackFlow {
+        callbackFlow<NavigationMessageFrame> {
             val lm =
                 locationManager ?: run {
                     close()
@@ -455,7 +531,7 @@ class GnssPlatformSourceImpl(
             val callback =
                 object : GnssNavigationMessage.Callback() {
                     override fun onGnssNavigationMessageReceived(event: GnssNavigationMessage) {
-                        trySend(
+                        trySendRequired(
                             NavigationMessageFrame(
                                 // NavigationMessage 的 type 高字节编码星座（如 0x0101 = GPS L1 C/A）。
                                 constellation = Constellation.fromConstellationType(event.type ushr 8),
@@ -467,6 +543,7 @@ class GnssPlatformSourceImpl(
                                 data = event.data.copyOf(),
                                 timestampMs = System.currentTimeMillis(),
                             ),
+                            "GNSS navigation messages",
                         )
                     }
 
@@ -477,11 +554,23 @@ class GnssPlatformSourceImpl(
                     }
                 }
             try {
-                lm.registerGnssNavigationMessageCallback(context.mainExecutor, callback)
+                if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    close(SecurityException("Precise location permission required"))
+                    return@callbackFlow
+                }
+                val registered =
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        lm.registerGnssNavigationMessageCallback(context.mainExecutor, callback)
+                    } else {
+                        lm.registerGnssNavigationMessageCallback(callback, Handler(Looper.getMainLooper()))
+                    }
+                check(registered) { "GNSS navigation message registration failed" }
             } catch (e: SecurityException) {
+                runGnssListenerCleanup({ lm.unregisterGnssNavigationMessageCallback(callback) })
                 close(e)
                 return@callbackFlow
             } catch (e: Exception) {
+                runGnssListenerCleanup({ lm.unregisterGnssNavigationMessageCallback(callback) })
                 close(e)
                 return@callbackFlow
             }
@@ -492,7 +581,7 @@ class GnssPlatformSourceImpl(
                     // 清理失败不影响其他 GNSS 回调。
                 }
             }
-        }
+        }.buffer(GNSS_CALLBACK_BUFFER_CAPACITY)
 
     override fun getAntennaInfos(): Flow<List<AntennaInfo>> =
         callbackFlow {
@@ -516,13 +605,11 @@ class GnssPlatformSourceImpl(
                         trySend(mapAntennaInfos(initial))
                     }
                 }
-                lm.registerAntennaInfoListener(context.mainExecutor, listener)
-            } catch (e: SecurityException) {
-                Timber.w(e, "Antenna info listener registration denied")
-                trySend(emptyList())
-                close(e)
-                return@callbackFlow
+                check(lm.registerAntennaInfoListener(context.mainExecutor, listener)) {
+                    "GNSS antenna info registration failed"
+                }
             } catch (e: Exception) {
+                runGnssListenerCleanup({ lm.unregisterAntennaInfoListener(listener) })
                 Timber.w(e, "Antenna info listener registration failed")
                 trySend(emptyList())
                 close(e)

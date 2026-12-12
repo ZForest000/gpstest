@@ -23,8 +23,13 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -43,6 +48,7 @@ import java.io.IOException
  * 策略：依赖用 MockK 桩，注入真实 XtraDataValidator（显式参数，避开 BuildConfig.DEBUG 默认）。
  * isReturnDefaultValues=true 让裸 android.util.Log 静默返回默认值。
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class AGpsRepositoryImplTest {
     private val context: Context = mockk(relaxed = true)
     private val dataSource: AGpsDataSource = mockk(relaxed = true)
@@ -52,7 +58,13 @@ class AGpsRepositoryImplTest {
     private val historyStore: AGpsInjectionHistoryStore = mockk(relaxed = true)
 
     // 有状态 mock：模拟 DataStore，使 addRecord 的 store-merge 在单测中可累积
-    private var storedHistory: List<AGpsInjectionRecord> = emptyList()
+    private val historyFlow = MutableStateFlow<List<AGpsInjectionRecord>>(emptyList())
+    private var storedHistory: List<AGpsInjectionRecord>
+        get() = historyFlow.value
+        set(value) {
+            historyFlow.value = value
+        }
+    private var nanoTime = 10_000_000_000L
 
     // strictMode=false 以跳过 MIME 校验，让 makeValidData() 通过；显式传参避开 BuildConfig.DEBUG
     private val validator =
@@ -78,10 +90,12 @@ class AGpsRepositoryImplTest {
         every { context.getString(R.string.agps_cache_write_fail) } returns "写入缓存失败"
         every { context.getString(R.string.agps_inject_fail) } returns "注入失败"
         storedHistory = emptyList()
-        every { historyStore.history } answers { flowOf(storedHistory) }
+        every { historyStore.history } returns historyFlow
+        every { context.getString(R.string.agps_request_history_unsaved) } returns "Request history unsaved"
         coEvery { historyStore.replaceAll(any()) } coAnswers {
             storedHistory = firstArg()
         }
+        coEvery { settingsStore.updateLastAutoUpdateTime(any()) } returns Unit
         coEvery { historyStore.clear() } coAnswers {
             storedHistory = emptyList()
         }
@@ -94,6 +108,7 @@ class AGpsRepositoryImplTest {
 
     private fun makeRepository(
         settings: AGpsSettings = AGpsSettings(downloadUrl = "https://user.example.com/xtra.bin"),
+        schedule: (AGpsSettings) -> Unit = {},
     ): AGpsRepositoryImpl {
         every { settingsStore.settings } returns flowOf(settings)
         return AGpsRepositoryImpl(
@@ -104,6 +119,9 @@ class AGpsRepositoryImplTest {
             settingsStore,
             historyStore,
             validator,
+            scheduleUpdate = schedule,
+            currentTimeMillis = { 1234L },
+            nanoTime = { nanoTime },
         )
     }
 
@@ -289,97 +307,71 @@ class AGpsRepositoryImplTest {
             assertNotNull(history[0].errorMessage)
         }
 
-    // --- verifyInjection: 阈值与状态分类 ---
+    // --- receiver observations are separate from command submission ---
 
     @Test
-    fun `verifyInjection returns failure for empty satellite list`() =
+    fun `empty receiver observation leaves status unknown`() =
         runTest {
             val repo = makeRepository()
-            val result = repo.verifyInjection(emptyList())
 
-            assertFalse(result.isSuccess)
-            assertEquals(0, result.totalSatellites)
-            assertEquals(0, result.satellitesWithEphemeris)
-            assertEquals(0f, result.ephemerisRatio, 0.001f)
+            assertFalse(repo.observeReceiverData(emptyList(), nanoTime - 1))
+            assertEquals(DataStatus.UNKNOWN, repo.status.first().ephemerisStatus)
         }
 
     @Test
-    fun `verifyInjection succeeds when ephemeris ratio at or above 50 percent`() =
+    fun `receiver observation distinguishes all some and no satellites reporting aid`() =
         runTest {
             val repo = makeRepository()
-            // 5 颗卫星，3 颗有星历（60% >= 50%）
             val satellites =
                 listOf(
-                    makeSatellite(svid = 1, hasEphemeris = true),
-                    makeSatellite(svid = 2, hasEphemeris = true),
-                    makeSatellite(svid = 3, hasEphemeris = true),
-                    makeSatellite(svid = 4, hasEphemeris = false),
-                    makeSatellite(svid = 5, hasEphemeris = false),
+                    makeSatellite(svid = 1, hasEphemeris = true, hasAlmanac = false),
+                    makeSatellite(svid = 2, hasEphemeris = false, hasAlmanac = false),
                 )
 
-            val result = repo.verifyInjection(satellites)
-
-            assertTrue(result.isSuccess)
-            assertEquals(3, result.satellitesWithEphemeris)
-        }
-
-    @Test
-    fun `verifyInjection succeeds when only almanac ratio reaches 50 percent`() =
-        runTest {
-            val repo = makeRepository()
-            // 星历全无，历书 3/5
-            val satellites =
-                listOf(
-                    makeSatellite(svid = 1, hasEphemeris = false, hasAlmanac = true),
-                    makeSatellite(svid = 2, hasEphemeris = false, hasAlmanac = true),
-                    makeSatellite(svid = 3, hasEphemeris = false, hasAlmanac = true),
-                    makeSatellite(svid = 4, hasEphemeris = false, hasAlmanac = false),
-                    makeSatellite(svid = 5, hasEphemeris = false, hasAlmanac = false),
-                )
-
-            val result = repo.verifyInjection(satellites)
-
-            assertTrue(result.isSuccess)
-            assertEquals(3, result.satellitesWithAlmanac)
-        }
-
-    @Test
-    fun `verifyInjection classifies ephemeris status as VALID when ratio at or above 70 percent`() =
-        runTest {
-            val repo = makeRepository()
-            val satellites = (1..10).map { makeSatellite(svid = it, hasEphemeris = true) }
-
-            repo.verifyInjection(satellites)
-
-            assertEquals(DataStatus.VALID, repo.status.first().ephemerisStatus)
-        }
-
-    @Test
-    fun `verifyInjection classifies ephemeris status as PARTIAL when ratio between 30 and 70 percent`() =
-        runTest {
-            val repo = makeRepository()
-            // 5/10 有星历（50%）→ PARTIAL
-            val satellites =
-                (1..5).map { makeSatellite(svid = it, hasEphemeris = true) } +
-                    (6..10).map { makeSatellite(svid = it, hasEphemeris = false) }
-
-            repo.verifyInjection(satellites)
-
+            assertTrue(repo.observeReceiverData(satellites, nanoTime - 2))
             assertEquals(DataStatus.PARTIAL, repo.status.first().ephemerisStatus)
+            assertEquals(DataStatus.MISSING, repo.status.first().almanacStatus)
+            assertEquals(DataStatus.UNKNOWN, repo.status.first().timeStatus)
+
+            assertTrue(repo.observeReceiverData(listOf(makeSatellite()), nanoTime - 1))
+            assertEquals(DataStatus.VALID, repo.status.first().ephemerisStatus)
+            assertNotNull(repo.status.first().receiverObservationTime)
         }
 
     @Test
-    fun `verifyInjection classifies ephemeris status as EXPIRED when ratio below 30 percent`() =
+    fun `receiver observation cannot reuse a sample predating a submitted clear`() =
         runTest {
             val repo = makeRepository()
-            // 1/10 有星历（10%）→ EXPIRED
-            val satellites =
-                listOf(makeSatellite(svid = 1, hasEphemeris = true)) +
-                    (2..10).map { makeSatellite(svid = it, hasEphemeris = false) }
+            val satellites = listOf(makeSatellite())
+            assertTrue(repo.observeReceiverData(satellites, nanoTime - 1))
+            coEvery { dataSource.clearApsData() } returns Result.success(Unit)
+            repo.clearApsData()
 
-            repo.verifyInjection(satellites)
+            assertFalse(repo.observeReceiverData(satellites, nanoTime - 1))
+            assertEquals(DataStatus.UNKNOWN, repo.status.first().ephemerisStatus)
+            nanoTime += 1_000_000L
+            assertTrue(repo.observeReceiverData(satellites, nanoTime))
+            assertEquals(DataStatus.VALID, repo.status.first().ephemerisStatus)
+            assertEquals(
+                InjectionType.CLEAR,
+                repo.status
+                    .first()
+                    .lastRequest
+                    ?.type,
+            )
+        }
 
-            assertEquals(DataStatus.EXPIRED, repo.status.first().ephemerisStatus)
+    @Test
+    fun `refresh expires old observed statuses instead of estimating from request time`() =
+        runTest {
+            val repo = makeRepository()
+            assertTrue(repo.observeReceiverData(listOf(makeSatellite()), nanoTime - 1))
+
+            nanoTime += 61_000_000_000L
+            repo.refreshStatus()
+
+            assertNull(repo.status.first().receiverObservationTime)
+            assertEquals(DataStatus.UNKNOWN, repo.status.first().ephemerisStatus)
         }
 
     // --- addRecord: 历史记录上限 50 ---
@@ -427,23 +419,29 @@ class AGpsRepositoryImplTest {
         }
 
     @Test
-    fun `refreshStatus classifies ephemeris as VALID within 4 hours of injection`() =
+    fun `refresh does not classify a submitted XTRA request as receiver aid`() =
         runTest {
             val repo = makeRepository()
-            // 先触发一次成功注入，设置 lastInjectionTime
+            // A successfully dispatched request is not a receiver observation.
             coEvery { downloader.download(any()) } returns Result.success(makeValidData())
             coEvery { dataSource.injectXtraFromUrl(any()) } returns Result.success(Unit)
             repo.downloadAndInject()
 
             repo.refreshStatus()
 
-            // 注入刚发生，星历应在 4h 有效期内
-            assertEquals(DataStatus.VALID, repo.status.first().ephemerisStatus)
-            assertEquals(DataStatus.VALID, repo.status.first().almanacStatus)
+            assertEquals(
+                InjectionType.XTRA,
+                repo.status
+                    .first()
+                    .lastRequest
+                    ?.type,
+            )
+            assertEquals(DataStatus.UNKNOWN, repo.status.first().ephemerisStatus)
+            assertEquals(DataStatus.UNKNOWN, repo.status.first().almanacStatus)
         }
 
     @Test
-    fun `refreshStatus sets time status VALID within 24 hours of injection`() =
+    fun `refresh does not infer time injection status from a request`() =
         runTest {
             val repo = makeRepository()
             coEvery { downloader.download(any()) } returns Result.success(makeValidData())
@@ -452,7 +450,7 @@ class AGpsRepositoryImplTest {
 
             repo.refreshStatus()
 
-            assertEquals(DataStatus.VALID, repo.status.first().timeStatus)
+            assertEquals(DataStatus.UNKNOWN, repo.status.first().timeStatus)
         }
 
     // --- clearApsData ---
@@ -462,7 +460,7 @@ class AGpsRepositoryImplTest {
         runTest {
             val repo = makeRepository()
             coEvery { dataSource.clearApsData() } returns Result.success(Unit)
-            // 先注入建立 VALID 状态
+            // Earlier request does not make hardware data valid.
             coEvery { downloader.download(any()) } returns Result.success(makeValidData())
             coEvery { dataSource.injectXtraFromUrl(any()) } returns Result.success(Unit)
             repo.downloadAndInject()
@@ -474,7 +472,7 @@ class AGpsRepositoryImplTest {
             assertEquals(DataStatus.UNKNOWN, status.timeStatus)
             assertEquals(DataStatus.UNKNOWN, status.ephemerisStatus)
             assertEquals(DataStatus.UNKNOWN, status.almanacStatus)
-            assertNull(status.lastInjectionTime)
+            assertEquals(InjectionType.CLEAR, status.lastRequest?.type)
         }
 
     @Test
@@ -494,7 +492,7 @@ class AGpsRepositoryImplTest {
     // --- injectTime ---
 
     @Test
-    fun `injectTime records success and updates time status on success`() =
+    fun `injectTime records the submission but leaves device time unknown`() =
         runTest {
             val repo = makeRepository()
             coEvery { dataSource.injectTime(any()) } returns Result.success(Unit)
@@ -502,8 +500,14 @@ class AGpsRepositoryImplTest {
             val result = repo.injectTime()
 
             assertTrue(result.isSuccess)
-            assertEquals(DataStatus.VALID, repo.status.first().timeStatus)
-            assertNotNull(repo.status.first().lastUpdateTime)
+            assertEquals(DataStatus.UNKNOWN, repo.status.first().timeStatus)
+            assertEquals(
+                InjectionType.TIME,
+                repo.status
+                    .first()
+                    .lastRequest
+                    ?.type,
+            )
             val history = repo.injectionHistory.first()
             assertEquals(1, history.size)
             assertTrue(history[0].success)
@@ -593,7 +597,7 @@ class AGpsRepositoryImplTest {
             val result = repo.importAndInject("content://downloads/xtra.bin")
 
             assertTrue(result.isSuccess)
-            assertEquals(DataStatus.VALID, repo.status.first().ephemerisStatus)
+            assertEquals(DataStatus.UNKNOWN, repo.status.first().ephemerisStatus)
             val history = repo.injectionHistory.first()
             assertEquals(1, history.size)
             assertTrue(history[0].success)
@@ -658,7 +662,7 @@ class AGpsRepositoryImplTest {
     // --- history store wiring ---
 
     @Test
-    fun `hydrateHistory loads records from store into memory`() =
+    fun `history is directly available without hydration`() =
         runTest {
             val stored =
                 listOf(
@@ -672,8 +676,6 @@ class AGpsRepositoryImplTest {
                 )
             storedHistory = stored
             val repo = makeRepository()
-
-            repo.hydrateHistory()
 
             assertEquals(stored, repo.injectionHistory.first())
         }
@@ -712,7 +714,7 @@ class AGpsRepositoryImplTest {
         }
 
     @Test
-    fun `addRecord merges with store when memory is empty so worker cannot wipe history`() =
+    fun `addRecord keeps history previously present on disk`() =
         runTest {
             storedHistory =
                 listOf(
@@ -725,8 +727,14 @@ class AGpsRepositoryImplTest {
                     ),
                 )
             val repo = makeRepository()
-            // 模拟 Worker：未 hydrate，内存为空，直接 inject 写历史
-            assertTrue(repo.injectionHistory.first().isEmpty())
+            // Before dispatch, a fresh repository already exposes the durable history.
+            assertEquals(
+                "prior",
+                repo.injectionHistory
+                    .first()
+                    .single()
+                    .id,
+            )
             coEvery { dataSource.injectTime(any()) } returns Result.success(Unit)
 
             repo.injectTime()
@@ -740,7 +748,7 @@ class AGpsRepositoryImplTest {
         }
 
     @Test
-    fun `addRecord prefers store over stale memory when hydrate race leaves memory empty`() =
+    fun `addRecord preserves successful and failed records from earlier runs`() =
         runTest {
             storedHistory =
                 listOf(
@@ -761,7 +769,7 @@ class AGpsRepositoryImplTest {
                     ),
                 )
             val repo = makeRepository()
-            // UI inject 发生在 hydrateHistory 完成前：内存仍 empty
+            // A new repository starts with the persisted history available.
             coEvery { dataSource.injectTime(any()) } returns Result.success(Unit)
 
             repo.injectTime()
@@ -772,5 +780,123 @@ class AGpsRepositoryImplTest {
             assertEquals("stored-1", history[1].id)
             assertEquals("stored-2", history[2].id)
             assertEquals(3, storedHistory.size)
+        }
+
+    @Test
+    fun `automatic XTRA history and state finish before a competing clear is sent`() =
+        runTest {
+            val repo = makeRepository(AGpsSettings(autoUpdateEnabled = true))
+            coEvery { downloader.download(any()) } returns Result.success(makeValidData())
+            coEvery { dataSource.injectXtraFromUrl(any()) } returns Result.success(Unit)
+            coEvery { dataSource.clearApsData() } returns Result.success(Unit)
+            val firstWriteReached = CompletableDeferred<Unit>()
+            val letFirstWriteContinue = CompletableDeferred<Unit>()
+            coEvery { historyStore.replaceAll(any()) } coAnswers {
+                val pending: List<AGpsInjectionRecord> = firstArg()
+                if (pending.first().type == InjectionType.XTRA) {
+                    firstWriteReached.complete(Unit)
+                    letFirstWriteContinue.await()
+                }
+                storedHistory = pending
+            }
+
+            val automatic = async { repo.runAutomaticUpdate() }
+            firstWriteReached.await()
+            val clear = async { repo.clearApsData() }
+            runCurrent()
+            coVerify(exactly = 0) { dataSource.clearApsData() }
+            assertFalse(clear.isCompleted)
+            letFirstWriteContinue.complete(Unit)
+            assertTrue(automatic.await().isSuccess)
+            assertTrue(clear.await().isSuccess)
+
+            assertEquals(listOf(InjectionType.CLEAR, InjectionType.XTRA), storedHistory.map { it.type })
+            assertEquals(InjectionSource.AUTO_DOWNLOAD, storedHistory.last().source)
+            assertEquals(
+                InjectionType.CLEAR,
+                repo.status
+                    .first()
+                    .lastRequest
+                    ?.type,
+            )
+            assertEquals(DataStatus.UNKNOWN, repo.status.first().ephemerisStatus)
+            coVerify(exactly = 1) { settingsStore.updateLastAutoUpdateTime(any()) }
+        }
+
+    @Test
+    fun `automatic update skips a disabled setting without dispatch or history`() =
+        runTest {
+            val repo = makeRepository(AGpsSettings(autoUpdateEnabled = false))
+
+            assertTrue(repo.runAutomaticUpdate().isSuccess)
+
+            assertTrue(storedHistory.isEmpty())
+            coVerify(exactly = 0) { downloader.download(any()) }
+            coVerify(exactly = 0) { settingsStore.updateLastAutoUpdateTime(any()) }
+        }
+
+    @Test
+    fun `settings changes schedule after persistence in repository`() =
+        runTest {
+            val events = mutableListOf<String>()
+            val repo = makeRepository(schedule = { events.add(if (it.autoUpdateEnabled) "schedule" else "cancel") })
+            coEvery { settingsStore.updateSettings(any()) } coAnswers {
+                events.add("persist")
+                Unit
+            }
+
+            repo.updateSettings(AGpsSettings(autoUpdateEnabled = true, updateIntervalHours = 6))
+            repo.updateSettings(AGpsSettings(autoUpdateEnabled = false))
+
+            assertEquals(listOf("persist", "schedule", "persist", "cancel"), events)
+        }
+
+    @Test
+    fun `storage failure after submission preserves unverified request without a retry result`() =
+        runTest {
+            val repo = makeRepository()
+            coEvery { dataSource.injectTime(any()) } returns Result.success(Unit)
+            coEvery { historyStore.replaceAll(any()) } throws IOException("disk full")
+
+            val result = repo.injectTime()
+
+            assertTrue(result.exceptionOrNull() is AGpsRequestHistoryException)
+            assertEquals(
+                InjectionType.TIME,
+                repo.status
+                    .first()
+                    .lastRequest
+                    ?.type,
+            )
+            assertEquals(DataStatus.UNKNOWN, repo.status.first().timeStatus)
+        }
+
+    @Test
+    fun `cancellation after submission does not drop durable command history`() =
+        runTest {
+            val repo = makeRepository()
+            coEvery { dataSource.injectTime(any()) } returns Result.success(Unit)
+            val reached = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            coEvery { historyStore.replaceAll(any()) } coAnswers {
+                reached.complete(Unit)
+                finish.await()
+                storedHistory = firstArg()
+            }
+            val caller = launch { repo.injectTime() }
+
+            reached.await()
+            caller.cancel()
+            finish.complete(Unit)
+            caller.join()
+
+            assertEquals(InjectionType.TIME, storedHistory.single().type)
+            assertEquals(
+                InjectionType.TIME,
+                repo.status
+                    .first()
+                    .lastRequest
+                    ?.type,
+            )
         }
 }

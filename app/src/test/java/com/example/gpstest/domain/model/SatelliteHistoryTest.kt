@@ -53,6 +53,24 @@ class SatelliteHistoryTest {
         assertEquals(false, entry.usedInFix)
     }
 
+    @Test
+    fun dualFrequencyStorageRetainsBothSignalsButCountsTheSatelliteOnce() {
+        val gps = makeSatellite(svid = 3)
+        val l1 = gps.copy(carrierFrequencyHz = 1_575_420_000f, signalCode = "C")
+        val l5 = gps.copy(carrierFrequencyHz = 1_176_450_000f, signalCode = "Q")
+        val snapshot = SatelliteHistorySnapshot.fromSatellites(listOf(l1, l5), 1_000L)
+        assertEquals(1, snapshot.usedInFixCount)
+        assertEquals(1, snapshot.visibleCount)
+        assertEquals(
+            2,
+            snapshot
+                .getEntries()
+                .map { it.toStorageKey() }
+                .distinct()
+                .size,
+        )
+    }
+
     // --- SatelliteHistorySnapshot ---
 
     @Test

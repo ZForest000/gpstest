@@ -17,6 +17,9 @@ interface SatelliteHistoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSnapshot(snapshot: HistorySnapshotEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertLegacySnapshot(snapshot: HistorySnapshotEntity): Long
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSatellites(satellites: List<HistorySatelliteEntity>)
 
@@ -60,10 +63,11 @@ interface SatelliteHistoryDao {
         maxSnapshots: Int,
     ) {
         snapshots.forEach { snapshot ->
-            insertSnapshotWithSatellites(
-                snapshot = HistorySnapshotEntity.fromSnapshot(snapshot),
-                satellites = snapshot.getEntries().map(HistorySatelliteEntity::fromEntry),
-            )
+            // Room is authoritative if a current snapshot already exists at this timestamp.
+            if (insertLegacySnapshot(HistorySnapshotEntity.fromSnapshot(snapshot)) != -1L) {
+                val satellites = snapshot.getEntries().map(HistorySatelliteEntity::fromEntry)
+                if (satellites.isNotEmpty()) insertSatellites(satellites)
+            }
         }
         upsertMigrationMetadata(
             HistoryMigrationMetadataEntity(legacyImportCompleted = true),

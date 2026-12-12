@@ -14,4 +14,5 @@ data class LocationInfo(
     val verticalAccuracyMeters: Float? = null,
     val bearingAccuracyDegrees: Float? = null,
     val speedAccuracyMetersPerSecond: Float? = null,
+    val elapsedRealtimeNanos: Long? = null,
 )

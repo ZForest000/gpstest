@@ -2,17 +2,23 @@ package com.example.gpstest.data.local
 
 import com.example.gpstest.domain.model.AppSettings
 import com.example.gpstest.domain.model.SatelliteHistorySnapshot
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import timber.log.Timber
 
-internal data class LegacySatelliteHistory(
-    val snapshots: List<SatelliteHistorySnapshot>,
-    val markerWritten: Boolean,
-)
+internal sealed interface LegacySatelliteHistory {
+    data class Decoded(
+        val snapshots: List<SatelliteHistorySnapshot>,
+        val markerWritten: Boolean,
+    ) : LegacySatelliteHistory
+
+    data object Corrupt : LegacySatelliteHistory
+}
 
 internal data class HistoryRetention(
     val cutoffTimestamp: Long,
@@ -57,51 +63,74 @@ class SatelliteHistoryPersistence internal constructor(
     private val settings: Flow<AppSettings>,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    private val readyMutex = Mutex()
-    private var ready = false
+    private val operationMutex = Mutex()
+    private var migrationReady = false
+    private var reportedCorruption = false
 
     val snapshots: Flow<List<SatelliteHistorySnapshot>> =
         flow {
-            ensureReady()
+            operationMutex.withLock { attemptMigration() }
             emitAll(roomStore.snapshots)
         }
 
     suspend fun save(snapshot: SatelliteHistorySnapshot) {
-        ensureReady()
-        roomStore.saveSnapshot(snapshot, retention())
+        operationMutex.withLock {
+            attemptMigration()
+            roomStore.saveSnapshot(snapshot, retention())
+        }
     }
 
     suspend fun delete(timestamp: Long) {
-        ensureReady()
-        roomStore.deleteSnapshot(timestamp)
+        operationMutex.withLock {
+            attemptMigration()
+            roomStore.deleteSnapshot(timestamp)
+        }
     }
 
     suspend fun clear() {
-        ensureReady()
-        roomStore.clearHistory()
-        legacyStore.clearLegacyHistory()
+        operationMutex.withLock {
+            // Explicit deletion is allowed even when the legacy JSON cannot be read.
+            // The Room transaction also prevents a failed legacy clear from resurrecting rows.
+            roomStore.clearHistory()
+            legacyStore.clearLegacyHistory()
+            migrationReady = true
+        }
     }
 
-    private suspend fun ensureReady() {
-        readyMutex.withLock {
-            if (ready) return
+    // Called under operationMutex. Bad legacy JSON does not disable current Room history.
+    private suspend fun attemptMigration() {
+        if (migrationReady) return
 
-            if (roomStore.legacyImportCompleted()) {
-                legacyStore.markRoomMigrationComplete()
-            } else {
-                val legacy = legacyStore.readLegacyHistory()
-                val shouldImport =
-                    legacy.snapshots.isNotEmpty() && (!legacy.markerWritten || !roomStore.hasSnapshots())
-
-                if (shouldImport) {
-                    roomStore.importLegacySnapshots(legacy.snapshots, retention())
-                } else {
-                    roomStore.markLegacyImportComplete()
+        if (!roomStore.legacyImportCompleted()) {
+            when (val legacy = legacyStore.readLegacyHistory()) {
+                LegacySatelliteHistory.Corrupt -> {
+                    if (!reportedCorruption) {
+                        Timber.w("Legacy satellite history is invalid; preserved for retry")
+                        reportedCorruption = true
+                    }
+                    return
                 }
-                legacyStore.markRoomMigrationComplete()
-            }
+                is LegacySatelliteHistory.Decoded -> {
+                    val shouldImport =
+                        legacy.snapshots.isNotEmpty() && (!legacy.markerWritten || !roomStore.hasSnapshots())
 
-            ready = true
+                    if (shouldImport) {
+                        roomStore.importLegacySnapshots(legacy.snapshots, retention())
+                    } else {
+                        roomStore.markLegacyImportComplete()
+                    }
+                }
+            }
+        }
+        // Room 事务中的标记才是导入依据。旧存储的回写失败不能遮蔽已提交的记录；
+        // 下次访问只重试标记同步，不再次导入。
+        try {
+            legacyStore.markRoomMigrationComplete()
+            migrationReady = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Could not mirror the Room migration marker; retrying on next access")
         }
     }
 

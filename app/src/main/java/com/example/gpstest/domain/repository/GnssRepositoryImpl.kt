@@ -4,6 +4,7 @@ import com.example.gpstest.data.source.GnssAcquisitionSession
 import com.example.gpstest.domain.model.AntennaInfo
 import com.example.gpstest.domain.model.GnssCapabilitiesInfo
 import com.example.gpstest.domain.model.GnssData
+import com.example.gpstest.domain.model.GnssMeasurementEpoch
 import com.example.gpstest.domain.model.NavigationMessageFrame
 import com.example.gpstest.domain.model.NmeaSentence
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +20,8 @@ class GnssRepositoryImpl(
     private val acquisitionSession: GnssAcquisitionSession,
 ) : GnssRepository {
     override fun getGnssData(): Flow<GnssData> = acquisitionSession.getGnssData().sample(UI_SAMPLE_INTERVAL_MS)
+
+    override fun getMeasurementEpochs(): Flow<GnssMeasurementEpoch> = acquisitionSession.getMeasurementEpochs()
 
     // NMEA 报文不采样：原始数据按行展示，采样会丢失报文。
     override fun getNmeaSentences(): Flow<NmeaSentence> = acquisitionSession.getNmeaSentences()

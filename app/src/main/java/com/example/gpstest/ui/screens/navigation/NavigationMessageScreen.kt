@@ -19,17 +19,18 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.example.gpstest.PermissionState
 import com.example.gpstest.R
 import com.example.gpstest.domain.model.NavigationMessageFrame
 import com.example.gpstest.ui.components.GpsCard
 import com.example.gpstest.ui.components.GpsCardDensity
+import com.example.gpstest.ui.components.PermissionRequiredContent
 import com.example.gpstest.viewmodel.NavigationMessageUiState
 import com.example.gpstest.viewmodel.NavigationMessageViewModel
 
@@ -37,11 +38,13 @@ import com.example.gpstest.viewmodel.NavigationMessageViewModel
 @Composable
 fun NavigationMessageScreen(
     viewModel: NavigationMessageViewModel,
+    permissionState: PermissionState,
+    onRequestPermission: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onOpenDrawer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsState()
-    LaunchedEffect(Unit) { viewModel.startListening() }
 
     Scaffold(
         topBar = {
@@ -61,11 +64,21 @@ fun NavigationMessageScreen(
         },
         modifier = modifier,
     ) { paddingValues ->
-        NavigationContent(
-            state = state,
-            onSvidFilterChange = viewModel::setSvidFilter,
-            modifier = Modifier.fillMaxSize().padding(paddingValues),
-        )
+        val contentModifier = Modifier.fillMaxSize().padding(paddingValues)
+        if (permissionState == PermissionState.GRANTED) {
+            NavigationContent(
+                state = state,
+                onSvidFilterChange = viewModel::setSvidFilter,
+                modifier = contentModifier,
+            )
+        } else {
+            PermissionRequiredContent(
+                permissionState = permissionState,
+                onRequestPermission = onRequestPermission,
+                onOpenAppSettings = onOpenAppSettings,
+                modifier = contentModifier,
+            )
+        }
     }
 }
 

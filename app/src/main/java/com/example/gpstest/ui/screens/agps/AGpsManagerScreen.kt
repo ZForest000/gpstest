@@ -46,9 +46,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.gpstest.R
 import com.example.gpstest.domain.model.AGpsInjectionRecord
 import com.example.gpstest.domain.model.AGpsSettings
+import com.example.gpstest.domain.model.InjectionType
 import com.example.gpstest.ui.components.AGpsStatusCard
 import com.example.gpstest.ui.components.GpsCard
 import com.example.gpstest.ui.components.GpsCardTitle
@@ -70,6 +72,7 @@ fun AGpsManagerScreen(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val hasPreciseLocation by viewModel.hasPreciseLocation.collectAsState()
     val status by viewModel.status.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val history by viewModel.injectionHistory.collectAsState()
@@ -84,20 +87,17 @@ fun AGpsManagerScreen(
             uri?.let { viewModel.importAndInject(it) }
         }
 
-    LaunchedEffect(uiState) {
-        when (val state = uiState) {
-            is AGpsUiState.Success -> {
-                snackbarHostState.showSnackbar(message = state.message)
-                viewModel.clearMessage()
-            }
-            is AGpsUiState.Error -> {
-                snackbarHostState.showSnackbar(
-                    message = state.message,
-                    actionLabel = dismissLabel,
-                )
-                viewModel.clearMessage()
-            }
-            else -> {}
+    LifecycleResumeEffect(viewModel) {
+        viewModel.refreshStatus()
+        onPauseOrDispose { viewModel.stopObservingReceiver() }
+    }
+
+    LaunchedEffect(viewModel, dismissLabel) {
+        viewModel.messages.collect { message ->
+            snackbarHostState.showSnackbar(
+                message = message.text,
+                actionLabel = dismissLabel.takeIf { message.isError },
+            )
         }
     }
 
@@ -146,7 +146,9 @@ fun AGpsManagerScreen(
                     },
                     onTimeClick = { viewModel.injectTime() },
                     onClearClick = { viewModel.clearApsData() },
-                    isLoading = uiState is AGpsUiState.Downloading || uiState is AGpsUiState.Injecting,
+                    onObserveClick = { viewModel.observeReceiverData() },
+                    hasPreciseLocation = hasPreciseLocation,
+                    isLoading = uiState != AGpsUiState.Idle,
                 )
             }
 
@@ -167,7 +169,7 @@ fun AGpsManagerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = stringResource(R.string.injection_history),
+                            text = stringResource(R.string.agps_operation_history),
                             style = MaterialTheme.typography.titleMedium,
                         )
                         TextButton(onClick = { viewModel.clearInjectionHistory() }) {
@@ -231,6 +233,15 @@ private fun AutoUpdateCard(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
+
+            settings.lastAutoUpdateTime?.let { submittedAt ->
+                Text(
+                    text = stringResource(R.string.agps_last_auto_request, formatTimestamp(submittedAt)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
 
             Text(
                 text = stringResource(R.string.agps_interval_hours),
@@ -301,6 +312,8 @@ private fun ManualActionsCard(
     onValidateSourceClick: () -> Unit,
     onTimeClick: () -> Unit,
     onClearClick: () -> Unit,
+    onObserveClick: () -> Unit,
+    hasPreciseLocation: Boolean,
     isLoading: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -356,6 +369,23 @@ private fun ManualActionsCard(
                 ) {
                     Text(stringResource(R.string.sync_time))
                 }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = onObserveClick,
+                enabled = hasPreciseLocation && !isLoading,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.agps_observe_receiver))
+            }
+            if (!hasPreciseLocation) {
+                Text(
+                    text = stringResource(R.string.agps_receiver_permission_required),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -444,15 +474,20 @@ private fun HistoryItem(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = formatTimestamp(record.timestamp),
+                    text =
+                        stringResource(
+                            R.string.agps_history_entry,
+                            stringResource(record.type.displayLabel()),
+                            formatTimestamp(record.timestamp),
+                        ),
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
                     text =
                         if (record.success) {
-                            stringResource(R.string.success)
+                            stringResource(R.string.agps_request_submitted)
                         } else {
-                            stringResource(R.string.failed)
+                            stringResource(R.string.agps_request_failed)
                         },
                     style = MaterialTheme.typography.labelMedium,
                     color =
@@ -474,6 +509,15 @@ private fun HistoryItem(
         }
     }
 }
+
+private fun InjectionType.displayLabel(): Int =
+    when (this) {
+        InjectionType.TIME -> R.string.time_sync
+        InjectionType.XTRA -> R.string.agps_xtra_kind
+        InjectionType.CLEAR -> R.string.clear_agps_data
+        InjectionType.EPHEMERIS -> R.string.ephemeris
+        InjectionType.ALMANAC -> R.string.almanac
+    }
 
 private fun isValidDownloadUrl(url: String): Boolean {
     if (url.isBlank()) return false

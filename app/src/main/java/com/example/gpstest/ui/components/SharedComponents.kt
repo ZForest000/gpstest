@@ -45,7 +45,7 @@ fun PermissionRequiredContent(
     onOpenAppSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val settingsRequired = permissionState == PermissionState.PERMANENTLY_DENIED
+    val settingsRequired = permissionState.opensSettings
     val accent = MaterialTheme.colorScheme.primary
     Column(
         modifier =
@@ -81,7 +81,14 @@ fun PermissionRequiredContent(
         }
         Spacer(modifier = Modifier.height(32.dp))
         Text(
-            text = stringResource(R.string.permission_required),
+            text =
+                stringResource(
+                    if (permissionState == PermissionState.APPROXIMATE_ONLY) {
+                        R.string.permission_precise_required
+                    } else {
+                        R.string.permission_required
+                    },
+                ),
             style = MaterialTheme.typography.headlineSmall,
             textAlign = TextAlign.Center,
         )
@@ -89,6 +96,8 @@ fun PermissionRequiredContent(
         Text(
             text =
                 when (permissionState) {
+                    PermissionState.APPROXIMATE_ONLY ->
+                        stringResource(R.string.permission_approximate_only_message)
                     PermissionState.PERMANENTLY_DENIED ->
                         stringResource(R.string.permission_permanently_denied_message)
                     else ->

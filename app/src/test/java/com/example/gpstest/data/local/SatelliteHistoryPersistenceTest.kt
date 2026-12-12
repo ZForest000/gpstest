@@ -70,12 +70,8 @@ class SatelliteHistoryPersistenceTest {
                 )
             val settings = MutableStateFlow(AppSettings())
 
-            val error =
-                runCatching {
-                    SatelliteHistoryPersistence(room, legacy, settings).snapshots.first()
-                }.exceptionOrNull()
-
-            assertTrue(error is IllegalStateException)
+            val committed = SatelliteHistoryPersistence(room, legacy, settings).snapshots.first()
+            assertEquals(listOf(snapshot), committed)
             assertTrue(room.metadataComplete)
             assertEquals(1, room.importAttempts)
             assertFalse(legacy.markerWritten)
@@ -87,6 +83,21 @@ class SatelliteHistoryPersistenceTest {
             assertEquals(listOf(snapshot), restoredSnapshots)
             assertTrue(legacy.markerWritten)
             assertEquals(1, room.importAttempts)
+        }
+
+    @Test
+    fun markerFailureDoesNotBlockRoomAndIsRetriedInTheSameProcess() =
+        runTest {
+            val row = snapshot(1_000L)
+            val room = FakeRoomStore()
+            val legacy = FakeLegacyStore(snapshots = listOf(row), failNextMarkerWrite = true)
+            val persistence = SatelliteHistoryPersistence(room, legacy, MutableStateFlow(AppSettings()))
+            assertEquals(listOf(row), persistence.snapshots.first())
+            assertFalse(legacy.markerWritten)
+            assertEquals(listOf(row), persistence.snapshots.first())
+            assertTrue(legacy.markerWritten)
+            assertEquals(1, room.importAttempts)
+            assertEquals(1, legacy.readAttempts)
         }
 
     @Test
@@ -145,6 +156,69 @@ class SatelliteHistoryPersistenceTest {
             )
         }
 
+    @Test
+    fun `corrupt legacy stays pending while Room is readable and writable and repaired data can be retried`() =
+        runTest {
+            val original = snapshot(1_000L)
+            val current = snapshot(2_000L)
+            val restored = snapshot(500L)
+            val room = FakeRoomStore(initialSnapshots = listOf(original))
+            val legacy = FakeLegacyStore(corrupt = true)
+            val persistence =
+                SatelliteHistoryPersistence(room, legacy, MutableStateFlow(AppSettings()), clock = { 2_000L })
+
+            assertEquals(listOf(original), persistence.snapshots.first())
+            persistence.save(current)
+            assertEquals(listOf(current, original), persistence.snapshots.first())
+            assertFalse(room.metadataComplete)
+            assertFalse(legacy.markerWritten)
+            assertTrue(legacy.corrupt)
+            assertEquals(0, room.importAttempts)
+
+            legacy.snapshots = listOf(restored, current.copy(averageSignalStrength = 25f))
+            legacy.corrupt = false
+
+            assertEquals(listOf(current, original, restored), persistence.snapshots.first())
+            assertEquals(1, room.importAttempts)
+            assertTrue(room.metadataComplete)
+            assertTrue(legacy.markerWritten)
+        }
+
+    @Test
+    fun `valid empty history marks both stores complete without importing`() =
+        runTest {
+            val room = FakeRoomStore()
+            val legacy = FakeLegacyStore()
+
+            assertEquals(
+                emptyList<SatelliteHistorySnapshot>(),
+                SatelliteHistoryPersistence(room, legacy, MutableStateFlow(AppSettings())).snapshots.first(),
+            )
+            assertEquals(0, room.importAttempts)
+            assertTrue(room.metadataComplete)
+            assertTrue(legacy.markerWritten)
+        }
+
+    @Test
+    fun `explicit clear can discard corrupt legacy without importing it`() =
+        runTest {
+            val room = FakeRoomStore(initialSnapshots = listOf(snapshot(1_000L)))
+            val legacy = FakeLegacyStore(corrupt = true)
+            val settings = MutableStateFlow(AppSettings())
+
+            SatelliteHistoryPersistence(room, legacy, settings).clear()
+
+            assertEquals(0, legacy.readAttempts)
+            assertFalse(legacy.corrupt)
+            assertTrue(room.metadataComplete)
+            assertTrue(legacy.markerWritten)
+            assertEquals(
+                emptyList<SatelliteHistorySnapshot>(),
+                SatelliteHistoryPersistence(room, legacy, settings).snapshots.first(),
+            )
+            assertEquals(0, room.importAttempts)
+        }
+
     private fun snapshot(timestamp: Long): SatelliteHistorySnapshot =
         SatelliteHistorySnapshot(
             timestamp = timestamp,
@@ -159,12 +233,19 @@ class SatelliteHistoryPersistenceTest {
         var markerWritten: Boolean = false,
         private var failNextMarkerWrite: Boolean = false,
         private val beforeMarkerWrite: () -> Unit = {},
+        var corrupt: Boolean = false,
     ) : LegacySatelliteHistoryStore {
-        override suspend fun readLegacyHistory(): LegacySatelliteHistory =
-            LegacySatelliteHistory(
-                snapshots = snapshots,
-                markerWritten = markerWritten,
-            )
+        var readAttempts = 0
+            private set
+
+        override suspend fun readLegacyHistory(): LegacySatelliteHistory {
+            readAttempts++
+            return if (corrupt) {
+                LegacySatelliteHistory.Corrupt
+            } else {
+                LegacySatelliteHistory.Decoded(snapshots, markerWritten)
+            }
+        }
 
         override suspend fun markRoomMigrationComplete() {
             beforeMarkerWrite()
@@ -177,6 +258,7 @@ class SatelliteHistoryPersistenceTest {
 
         override suspend fun clearLegacyHistory() {
             snapshots = emptyList()
+            corrupt = false
             markerWritten = true
         }
     }
@@ -206,7 +288,7 @@ class SatelliteHistoryPersistenceTest {
                 failImportAttempts--
                 throw IllegalStateException("transaction rolled back")
             }
-            rows.value = snapshots
+            rows.value = (rows.value + snapshots).distinctBy { it.timestamp }.sortedByDescending { it.timestamp }
             metadataComplete = true
         }
 
@@ -228,6 +310,7 @@ class SatelliteHistoryPersistenceTest {
 
         override suspend fun clearHistory() {
             rows.value = emptyList()
+            metadataComplete = true
         }
     }
 }

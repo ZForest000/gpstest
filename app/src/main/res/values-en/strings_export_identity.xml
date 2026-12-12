@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rinex_export_no_supported_observations">No exportable RINEX observations. The device must report an identifiable frequency and signal code.</string>
+</resources>

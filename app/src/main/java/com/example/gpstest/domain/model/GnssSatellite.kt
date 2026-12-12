@@ -34,8 +34,7 @@ enum class MultipathIndicator {
  * - [GnssMeasurementsEvent.Callback]：原始测量值（多普勒频移、多路径、累积
  *   载波相位 ADR、伪距率）
  *
- * 合并策略：测量回调先触发，由 [GnssEventFusion] 暂存测量数据；状态回调随后触发时，
- * 通过 "星座_SVID" 键将两者合并。
+ * 展示快照只合并无二义性的同星同频信号。原始观测保留各自的频点与信号码。
  */
 
 data class GnssSatellite(
@@ -69,7 +68,13 @@ data class GnssSatellite(
     val pseudorangeMeters: Double? = null,
     val pseudorangeUncertaintyMeters: Double? = null,
     val pseudorangeStatus: PseudorangeStatus = PseudorangeStatus.MISSING_MEASUREMENT,
+    // Android 29+ 提供的 RINEX 跟踪属性。未知不等同于 GPS C/A。
+    val signalCode: String? = null,
 ) {
+    val satelliteId: SatelliteId get() = SatelliteId(rawConstellationType, svid)
+
+    val signalId: SignalId get() = SignalId(rawConstellationType, svid, carrierFrequencyHz, signalCode)
+
     // 分类逻辑：正在参与定位解算 → USED_IN_FIX；有信号但未参与 → VISIBLE_ONLY；其余 → SEARCHING
     val group: SatelliteGroup
         get() =

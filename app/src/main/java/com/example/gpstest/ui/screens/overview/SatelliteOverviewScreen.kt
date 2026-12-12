@@ -20,6 +20,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.gpstest.PermissionState
 import com.example.gpstest.R
+import com.example.gpstest.domain.model.onePerSatellite
 import com.example.gpstest.ui.components.ConstellationHealthSummaryCard
 import com.example.gpstest.ui.components.FixStatusSummary
 import com.example.gpstest.ui.components.SignalBarChart
@@ -65,7 +66,9 @@ fun SatelliteOverviewScreen(
             onRetry = viewModel::startListening,
             modifier = Modifier.padding(paddingValues),
         ) { state ->
-            val allSatellites = state.usedInFix + state.visibleOnly + state.searching
+            val signals = state.usedInFix + state.visibleOnly + state.searching
+            val allSatellites = signals.onePerSatellite()
+            val usedSatellites = allSatellites.filter { it.usedInFix }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 24.dp),
@@ -84,8 +87,8 @@ fun SatelliteOverviewScreen(
                 }
                 item {
                     StatBar(
-                        usedInFixCount = state.usedInFix.size,
-                        visibleCount = state.usedInFix.size + state.visibleOnly.size,
+                        usedInFixCount = usedSatellites.size,
+                        visibleCount = allSatellites.count { it.usedInFix || it.cn0DbHz > 0f },
                         totalCount = state.totalCount,
                         satellites = allSatellites,
                         onOpenList = onOpenList,
@@ -93,12 +96,12 @@ fun SatelliteOverviewScreen(
                     )
                 }
                 item {
-                    SignalBarChart(satellites = allSatellites, modifier = Modifier.widthIn(max = 640.dp))
+                    SignalBarChart(satellites = signals, modifier = Modifier.widthIn(max = 640.dp))
                 }
                 if (allSatellites.isNotEmpty()) {
                     item {
                         ConstellationHealthSummaryCard(
-                            usedInFix = state.usedInFix,
+                            usedInFix = usedSatellites,
                             allSatellites = allSatellites,
                             modifier = Modifier.widthIn(max = 640.dp),
                         )

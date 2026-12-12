@@ -39,7 +39,7 @@ class AGpsSettingsStore(
         context.agpsDataStore.edit { prefs ->
             prefs[AUTO_UPDATE_ENABLED] = settings.autoUpdateEnabled
             prefs[UPDATE_INTERVAL_HOURS] = settings.updateIntervalHours
-            settings.lastAutoUpdateTime?.let { prefs[LAST_AUTO_UPDATE_TIME] = it }
+
             prefs[DOWNLOAD_URL] = settings.downloadUrl
         }
     }

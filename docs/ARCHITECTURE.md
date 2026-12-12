@@ -49,55 +49,46 @@ ViewModel 内 `MutableStateFlow`，对外只读 `StateFlow`。典型密封状态
 
 ### GNSS（实时卫星与定位）
 
-```
-Android 回调
-  GnssStatus + GnssMeasurements + Location + 气压计
-        ↓ callbackFlow 归一化（GnssPlatformSourceImpl）
-  Flow<GnssAcquisitionEvent>
-        ↓ 事件融合 + WhileSubscribed(0) 共享（GnssAcquisitionSessionImpl）
-  Flow<GnssData>
-        ↓
-  GnssRepositoryImpl
-        ↓
-  SatelliteViewModel  →  StateFlow<SatelliteUiState>
-        ↓ collectAsState()
-  Compose UI（列表 / 天空图 / DOP / TTFF 等）
+```text
+GnssPlatformSourceImpl：状态、测量、位置、气压、可选 dumpsys
+        ↓ 单次注册 callbackFlow
+GnssAcquisitionSessionImpl：按订阅共享，最后一个订阅者离开时注销
+        ├─ 每次 Measurements → GnssMeasurementEpoch（不采样、不重放）
+        │      ├─ `SatelliteRecordingSession` → RinexSessionRecorder
+        │      └─ PositioningSession → 选择星历 → 构造观测 → 后台解算
+        └─ GnssEventFusion → GnssData → GnssRepositoryImpl.sample(250 ms)
+               └─ SatelliteMonitor → 分组、DOP、TTFF、趋势、历史快照 → Compose
+
+NMEA、导航电文和天线回调各自按需共享；导航电文同时供定位模块和电文页面使用。
 ```
 
-NMEA、导航电文和天线信息也由同一个 acquisition session 按需共享；同类平台 listener
-仅在首个 consumer 到来时注册，并在最后一个 consumer 取消时立即注销。
+- **版本与权限**：保留最低 API 24；24–29 使用显式主线程 Handler / Looper，30+ 使用 Executor，Android 11 的原始测量使用 AndroidX 兼容入口。API 26 前不读取状态频率，缺少可选测量不阻断基本状态。`java.time` 由核心库脱糖支持。一次请求精确和大致位置，只有精确授权可启动 GNSS；MainActivity 统一派发变化，重复授权不重启，撤销时停止监听。显式重试建立新会话并清空定位、趋势、能力实测和 TTFF，保留待导出的 RINEX 缓存。
+- **时间与背压**：平台队列有界（256）；共享流缓冲 128 项、满时挂起。测量回调不能阻塞主线程，平台队列满时报告数据可能不完整并终止采集，而不是静默覆盖。仅测量事件建立原始历元，因此第一帧状态之前的测量也能记录，不受后续位置、气压和 dumpsys 刷新干扰。每批用 GPS 纪元 + TimeNanos − FullBiasNanos − BiasNanos − 闰秒转为 UTC；缺完整偏差或闰秒时用本批回调接收 UTC，不跨硬件跳变推算。诊断页和导出头标明降级与跳变计数。TTFF、60 秒信号窗口和快照节流各用单调时钟。
+- **信号与卫星**：测量以星座、SVID、载波频率、可用跟踪码标识。状态只合并双向唯一的候选；缺频率或码时不把同一观测复制到多条状态。列表、趋势、历史明细与导出保留多信号，概览计数、历史汇总和 DOP 按卫星去重。
+- **定位**：仅接收信号明确的 GPS L1 C/A，每颗卫星最多一个观测。按观测时刻、GPS 周、Toe/Toc 与来源选择星历，实时电文和外部缓存独立保存；过期缓存不能覆盖有效实时星历。API 24–28 或未上报跟踪码的设备仍可显示卫星，但不会假定信号为 C/A。
+- **职责**：`SatelliteViewModel` 组合监控、记录、定位三项会话，透传只读状态。监控会话统一拥有所有监听子任务；能力探测与信号趋势只持有本轮证据和不可变的历史快照。
 
-### A-GPS（XTRA 下载与注入）
+### A-GPS（XTRA 请求和观测）
 
-```
-用户操作 或 WorkManager
-        ↓
-  AGpsViewModel
-        ↓
-  AGpsRepositoryImpl
-        ├─ 下载（OkHttp，AGpsDownloader）
-        ├─ 验证（XtraDataValidator）
-        └─ 注入（LocationManager.sendExtraCommand）
-```
+前台与 WorkManager 都从应用组合根取得同一个 `AGpsRepositoryImpl`。仓库在同一互斥区内完成命令、历史、自动更新时间和状态的按序提交。下载验证只能说明收到的内容符合格式；通过 URL 发出的 `sendExtraCommand` 返回 true 仅表示命令已提交，不能证明芯片采用了文件。精确授权后可主动观察接收机，观测有时效且不能证明与某条命令存在因果关系。
 
-多 URL 回退顺序：用户配置 URL → 多个 Qualcomm izatcloud 默认地址。  
-WorkManager 使用指数退避重试。
+Worker 在未启用时跳过，命令提交失败时按策略重试；命令已提交但历史保存失败则独立报告，不以补记为由重新发命令。
 
 ### 历史快照
 
-```text
-SatelliteViewModel.maybeSaveSnapshot()（约每 60 秒）
-        ↓
-SatelliteHistoryRepositoryImpl
-        ↓
-SatelliteHistoryPersistence
-        ├─ RoomSatelliteHistoryStore（v1→v2 显式 migration、当前读写）
-        └─ SatelliteHistoryDataStore（仅 legacy JSON / marker 兼容）
-        ↓ Flow<List<SatelliteHistorySnapshot>>
-HistoryScreen
-```
+`SatelliteRecordingSession` 只维护一个 Room 历史流。手动保存、自动保存、删除和清空不再增加订阅；读写失败可重新读取持久状态，不重放结果不确定的写入。
 
-`SatelliteHistoryPersistence` 唯一拥有 legacy JSON 导入、重开恢复、retention 和 clear 的协调职责。`RoomSatelliteHistoryStore` 使用显式且非 destructive 的 Room v1→v2 migration，并承担当前历史的读写；`SatelliteHistoryDataStore` 仅保留旧 JSON 与 marker 的兼容职责。UI、ViewModel 和 repository 均不读取 marker 或 Room version。
+`SatelliteHistoryPersistence` 负责旧 DataStore JSON 兼容、Room 导入与保留策略。合法空数组可以推进迁移，外层或明细损坏则保留原文且不标记完成，后续访问可重试。Room 条目与完成标记在同一事务中提交；旧标记回写失败时仍可读取 Room，下次只补写标记。Room v1→v2 仍为显式非破坏性迁移。
+
+### 文件导出
+
+CSV、NMEA、RINEX 共用 `FileShareExporter`，在 IO 调度器完成格式化、缓存写入和 FileProvider URI 生成，回到主线程打开系统分享。诊断页仅观察数量，点击后才取一次最多 7,200 历元的一致快照。RINEX 3.04 使用 UTC（时间系统代码 GLO），按卫星合并多频观测、按星座生成实际信号列；不明频率或跟踪码不猜测，全部不支持时提示而不生成空文件。
+
+### 回归验证
+
+- `GnssPipelineReplayTest` 以真实会话、仓库、ViewModel 和记录器验证：一次平台订阅；在观测 1 后插入位置与 dumpsys，再于同一采样窗口发出观测 2 和 3，记录顺序为 1、2、3；定位处理三次；连续保存 20 次仍只有一个历史订阅；撤权后释放采集。
+- 另外覆盖多频到达顺序、模糊匹配、时钟跳变、缓存晚到、前后台命令与清除竞态、迁移失败重试、导出空数据和写入错误。
+- JVM 回放和 APK 构建不能替代 API 24/29/30/31+ 设备授权、GNSS 硬件、外部 RINEX 解析器和大容量分享的实机验收。
 
 ## 导航
 

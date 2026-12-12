@@ -17,6 +17,7 @@ import com.example.gpstest.R
 import com.example.gpstest.domain.model.GnssSatellite
 import com.example.gpstest.domain.model.MultipathIndicator
 import com.example.gpstest.domain.model.PseudorangeStatus
+import com.example.gpstest.domain.model.SignalReading
 import com.example.gpstest.ui.components.fullNameResId
 
 @Composable

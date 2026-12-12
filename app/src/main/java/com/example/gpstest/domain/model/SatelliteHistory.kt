@@ -16,8 +16,10 @@ data class SatelliteHistoryEntry(
     val rawConstellationType: Int? = null,
     val cn0DbHz: Float,
     val usedInFix: Boolean,
+    val carrierFrequencyHz: Float? = null,
+    val signalCode: String? = null,
 ) {
-    fun toStorageKey(): String = "${constellationName}_$svid"
+    fun toStorageKey(): String = signalKey(constellationName, svid, carrierFrequencyHz, signalCode)
 
     companion object {
         fun fromGnssSatellite(
@@ -31,6 +33,8 @@ data class SatelliteHistoryEntry(
                 rawConstellationType = satellite.rawConstellationType,
                 cn0DbHz = satellite.cn0DbHz,
                 usedInFix = satellite.usedInFix,
+                carrierFrequencyHz = satellite.carrierFrequencyHz,
+                signalCode = satellite.signalCode,
             )
     }
 }
@@ -86,9 +90,9 @@ data class SatelliteHistorySnapshot(
         ): SatelliteHistorySnapshot {
             val entries = satellites.map { SatelliteHistoryEntry.fromGnssSatellite(it, timestamp) }
             val entriesJson = Json.encodeToString(ListSerializer(SatelliteHistoryEntry.serializer()), entries)
-            val usedInFixCount = satellites.count { it.usedInFix }
-            val visibleCount = satellites.count { it.cn0DbHz > 0 }
-            val validSignals = satellites.filter { it.cn0DbHz > 0 }
+            val unique = satellites.onePerSatellite()
+            val usedInFixCount = unique.count { it.usedInFix }
+            val validSignals = unique.filter { it.cn0DbHz > 0 }
             val avgSignal =
                 if (validSignals.isNotEmpty()) {
                     validSignals.map { it.cn0DbHz }.average().toFloat()
@@ -100,7 +104,7 @@ data class SatelliteHistorySnapshot(
                 timestamp = timestamp,
                 entriesJson = entriesJson,
                 usedInFixCount = usedInFixCount,
-                visibleCount = visibleCount,
+                visibleCount = validSignals.size,
                 averageSignalStrength = avgSignal,
                 latitude = location?.latitude,
                 longitude = location?.longitude,

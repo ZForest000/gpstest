@@ -5,9 +5,11 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.gpstest.domain.model.SatelliteHistorySnapshot
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -87,6 +89,34 @@ class SatelliteHistoryDatabaseMigrationTest {
                 assertEquals(1, snapshot.usedInFixCount)
                 assertEquals(7, satellite.svid)
                 assertEquals("GPS", satellite.constellationName)
+            } finally {
+                database.close()
+            }
+        }
+
+    @Test
+    fun importDoesNotOverwriteCurrentRoomSnapshotAtSameTime() =
+        runBlocking {
+            val database =
+                Room
+                    .inMemoryDatabaseBuilder(
+                        InstrumentationRegistry.getInstrumentation().targetContext,
+                        SatelliteHistoryDatabase::class.java,
+                    ).build()
+            try {
+                val dao = database.historyDao()
+                val current = SatelliteHistorySnapshot.EMPTY.copy(timestamp = 2_000L, usedInFixCount = 4)
+                val older = SatelliteHistorySnapshot.EMPTY.copy(timestamp = 1_000L, usedInFixCount = 2)
+                dao.saveSnapshotAndPrune(current, cutoffTimestamp = 0L, maxSnapshots = 10)
+
+                dao.importLegacySnapshots(
+                    listOf(older, current.copy(usedInFixCount = 1)),
+                    cutoffTimestamp = 0L,
+                    maxSnapshots = 10,
+                )
+
+                assertEquals(listOf(current, older), dao.observeAll().first().map { it.toSnapshot() })
+                assertTrue(dao.migrationMetadata()?.legacyImportCompleted == true)
             } finally {
                 database.close()
             }

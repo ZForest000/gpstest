@@ -10,203 +10,199 @@ import com.example.gpstest.domain.model.AGpsSettings
 import com.example.gpstest.domain.model.AGpsStatus
 import com.example.gpstest.domain.repository.AGpsRepository
 import com.example.gpstest.domain.repository.FileValidationResult
-import com.example.gpstest.service.AGpsUpdateWorker
+import com.example.gpstest.domain.repository.GnssRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * A-GPS 管理界面 ViewModel。管理下载注入、时间同步、数据清除和自动更新设置。
- *
- * 状态机：[AGpsUiState] 表示操作过程：
- * Idle → Downloading/Injecting → Success(message) → Idle（UI 调用 [clearMessage]）
- *                      ↘ Error(message)  → Idle（UI 调用 [clearMessage]）
- */
 class AGpsViewModel(
     application: Application,
     private val repository: AGpsRepository,
+    private val gnssRepository: GnssRepository? = null,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow<AGpsUiState>(AGpsUiState.Idle)
     val uiState: StateFlow<AGpsUiState> = _uiState.asStateFlow()
+    private val _hasPreciseLocation = MutableStateFlow(false)
+    val hasPreciseLocation: StateFlow<Boolean> = _hasPreciseLocation.asStateFlow()
+    private val messageChannel = Channel<AGpsMessage>(Channel.BUFFERED)
+    val messages = messageChannel.receiveAsFlow()
 
     val status: StateFlow<AGpsStatus> by lazy {
-        MutableStateFlow(AGpsStatus()).apply {
-            viewModelScope.launch {
-                repository.status.collect { value = it }
-            }
-        }
+        combine(repository.status, hasPreciseLocation) { receiverStatus, granted ->
+            if (granted) receiverStatus else receiverStatus.withoutReceiverObservation()
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, AGpsStatus())
     }
 
     val settings: StateFlow<AGpsSettings> by lazy {
-        MutableStateFlow(AGpsSettings()).apply {
-            viewModelScope.launch {
-                repository.settings.collect { value = it }
-            }
-        }
+        repository.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AGpsSettings())
     }
 
     val injectionHistory: StateFlow<List<AGpsInjectionRecord>> by lazy {
-        MutableStateFlow<List<AGpsInjectionRecord>>(emptyList()).apply {
-            viewModelScope.launch {
-                repository.injectionHistory.collect { value = it }
-            }
-        }
-    }
-
-    init {
-        viewModelScope.launch {
-            repository.hydrateHistory()
-        }
+        repository.injectionHistory.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     }
 
     private val _validationResult = MutableStateFlow<FileValidationResult?>(null)
     val validationResult: StateFlow<FileValidationResult?> = _validationResult.asStateFlow()
 
-    fun downloadAndInject() {
-        viewModelScope.launch {
-            _uiState.value = AGpsUiState.Downloading
-            val result = repository.downloadAndInject()
-            val app = getApplication<Application>()
-            _uiState.value =
-                if (result.isSuccess) {
-                    AGpsUiState.Success(app.getString(R.string.agps_inject_success))
-                } else {
-                    AGpsUiState.Error(
-                        result.exceptionOrNull()?.message
-                            ?: app.getString(R.string.agps_download_fail),
-                    )
-                }
+    fun downloadAndInject() =
+        submitCommand(AGpsUiState.Downloading, R.string.agps_xtra_submitted, R.string.agps_download_fail) {
+            repository.downloadAndInject()
         }
-    }
 
-    fun injectTime() {
-        viewModelScope.launch {
-            _uiState.value = AGpsUiState.Injecting
-            val result = repository.injectTime()
-            val app = getApplication<Application>()
-            _uiState.value =
-                if (result.isSuccess) {
-                    AGpsUiState.Success(app.getString(R.string.agps_time_sync_success))
-                } else {
-                    AGpsUiState.Error(
-                        result.exceptionOrNull()?.message
-                            ?: app.getString(R.string.agps_time_sync_fail),
-                    )
-                }
+    fun injectTime() =
+        submitCommand(AGpsUiState.Injecting, R.string.agps_time_submitted, R.string.agps_time_sync_fail) {
+            repository.injectTime()
         }
-    }
 
-    fun clearApsData() {
-        viewModelScope.launch {
-            _uiState.value = AGpsUiState.Injecting
-            val result = repository.clearApsData()
-            val app = getApplication<Application>()
-            _uiState.value =
-                if (result.isSuccess) {
-                    AGpsUiState.Success(app.getString(R.string.agps_clear_success))
-                } else {
-                    AGpsUiState.Error(
-                        result.exceptionOrNull()?.message
-                            ?: app.getString(R.string.agps_clear_fail),
-                    )
-                }
+    fun clearApsData() =
+        submitCommand(AGpsUiState.Injecting, R.string.agps_clear_submitted, R.string.agps_clear_fail) {
+            repository.clearApsData()
         }
-    }
 
-    // 更新设置后立即调度或取消 WorkManager 周期性任务
+    fun importAndInject(uri: Uri) =
+        submitCommand(AGpsUiState.Injecting, R.string.agps_import_submitted, R.string.agps_import_fail) {
+            repository.importAndInject(uri.toString())
+        }
+
     fun updateSettings(settings: AGpsSettings) {
         viewModelScope.launch {
-            repository.updateSettings(settings)
-
-            if (settings.autoUpdateEnabled) {
-                AGpsUpdateWorker.schedule(getApplication(), settings.updateIntervalHours)
-            } else {
-                AGpsUpdateWorker.cancel(getApplication())
-            }
+            reportFailure(R.string.agps_settings_update_failed) { repository.updateSettings(settings) }
         }
     }
 
     fun refreshStatus() {
-        viewModelScope.launch {
-            repository.refreshStatus()
+        viewModelScope.launch { repository.refreshStatus() }
+    }
+
+    private var observationJob: Job? = null
+
+    fun onLocationPermissionChanged(granted: Boolean) {
+        if (_hasPreciseLocation.value == granted) return
+        _hasPreciseLocation.value = granted
+        if (!granted) {
+            stopObservingReceiver()
+            viewModelScope.launch { repository.clearReceiverObservation() }
         }
     }
 
-    fun validateFile(uri: Uri) {
-        viewModelScope.launch {
-            _uiState.value = AGpsUiState.Injecting
-            val result = repository.validateFile(uri.toString())
-            _validationResult.value = result
-            val app = getApplication<Application>()
-            _uiState.value =
-                if (result.isValid) {
-                    AGpsUiState.Success(app.getString(R.string.agps_file_validate_success))
-                } else {
-                    AGpsUiState.Error(
-                        result.errorMessage ?: app.getString(R.string.agps_validation_fail),
-                    )
-                }
-        }
+    fun observeReceiverData() {
+        if (!hasPreciseLocation.value) return
+        if (observationJob?.isActive == true) return
+        observationJob =
+            runOperation(AGpsUiState.Observing, R.string.agps_receiver_no_observation) {
+                repository.refreshStatus()
+                if (!hasPreciseLocation.value) return@runOperation
+                val startedAt = nanoTime()
+                val gnss = gnssRepository
+                val sample =
+                    withTimeoutOrNull(5_000L) {
+                        gnss?.getGnssData()?.firstOrNull { data ->
+                            data.satellites.isNotEmpty() && data.satellites.all { it.timeNanos - startedAt > 0L }
+                        }
+                    }
+                if (!hasPreciseLocation.value) return@runOperation
+                val observed =
+                    sample != null &&
+                        repository.observeReceiverData(
+                            sample.satellites,
+                            sample.satellites.minOf { it.timeNanos },
+                        )
+                showMessage(
+                    if (observed) R.string.agps_receiver_observed else R.string.agps_receiver_no_observation,
+                    isError = !observed,
+                )
+            }
     }
+
+    fun stopObservingReceiver() {
+        observationJob?.cancel()
+    }
+
+    fun validateFile(uri: Uri) = validate(AGpsUiState.Injecting, R.string.agps_file_validate_success) { repository.validateFile(uri.toString()) }
+
+    fun validateCurrentSource() = validate(AGpsUiState.Downloading, R.string.agps_source_validate_success) { repository.validateCurrentSource() }
 
     fun clearValidationResult() {
         _validationResult.value = null
     }
 
-    fun importAndInject(uri: Uri) {
-        viewModelScope.launch {
-            _uiState.value = AGpsUiState.Injecting
-            val result = repository.importAndInject(uri.toString())
-            val app = getApplication<Application>()
-            _uiState.value =
-                if (result.isSuccess) {
-                    AGpsUiState.Success(app.getString(R.string.agps_import_success))
-                } else {
-                    AGpsUiState.Error(
-                        result.exceptionOrNull()?.message
-                            ?: app.getString(R.string.agps_import_fail),
-                    )
-                }
-        }
-    }
-
     fun clearInjectionHistory() {
         viewModelScope.launch {
-            repository.clearInjectionHistory()
+            reportFailure(R.string.agps_history_clear_failed) { repository.clearInjectionHistory() }
         }
     }
 
-    fun validateCurrentSource() {
+    private fun submitCommand(
+        state: AGpsUiState,
+        submittedText: Int,
+        failureText: Int,
+        command: suspend () -> Result<Unit>,
+    ) = runOperation(state, failureText) {
+        command().getOrThrow()
+        showMessage(submittedText)
+    }
+
+    private fun validate(
+        state: AGpsUiState,
+        successText: Int,
+        operation: suspend () -> FileValidationResult,
+    ) = runOperation(state, R.string.agps_validation_fail) {
+        val result = operation()
+        _validationResult.value = result
+        showMessage(
+            if (result.isValid) successText else R.string.agps_validation_fail,
+            isError = !result.isValid,
+            detail = result.errorMessage,
+        )
+    }
+
+    private fun runOperation(
+        state: AGpsUiState,
+        failureText: Int,
+        operation: suspend () -> Unit,
+    ): Job =
         viewModelScope.launch {
-            _uiState.value = AGpsUiState.Downloading
-            val result = repository.validateCurrentSource()
-            _validationResult.value = result
-            val app = getApplication<Application>()
-            _uiState.value =
-                if (result.isValid) {
-                    AGpsUiState.Success(app.getString(R.string.agps_source_validate_success))
-                } else {
-                    AGpsUiState.Error(
-                        result.errorMessage ?: app.getString(R.string.agps_validation_fail),
-                    )
-                }
+            if (!_uiState.compareAndSet(AGpsUiState.Idle, state)) return@launch
+            try {
+                reportFailure(failureText, operation)
+            } finally {
+                _uiState.value = AGpsUiState.Idle
+            }
+        }
+
+    private suspend fun reportFailure(
+        failureText: Int,
+        operation: suspend () -> Unit,
+    ) {
+        try {
+            operation()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            showMessage(failureText, isError = true, detail = failure.message)
         }
     }
 
-    fun clearMessage() {
-        _uiState.value = AGpsUiState.Idle
+    private fun showMessage(
+        resource: Int,
+        isError: Boolean = false,
+        detail: String? = null,
+    ) {
+        messageChannel.trySend(AGpsMessage(detail ?: getApplication<Application>().getString(resource), isError))
     }
 }
 
-/**
- * A-GPS 管理界面操作状态。
- * - Idle：空闲状态，无操作进行中
- * - Downloading：正在下载 XTRA 数据
- * - Injecting：正在执行注入/时间同步/清除等操作
- * - Success：操作成功完成，message 为提示文本
- * - Error：操作失败，message 为错误描述
- */
 sealed interface AGpsUiState {
     data object Idle : AGpsUiState
 
@@ -214,11 +210,10 @@ sealed interface AGpsUiState {
 
     data object Injecting : AGpsUiState
 
-    data class Success(
-        val message: String,
-    ) : AGpsUiState
-
-    data class Error(
-        val message: String,
-    ) : AGpsUiState
+    data object Observing : AGpsUiState
 }
+
+data class AGpsMessage(
+    val text: String,
+    val isError: Boolean,
+)

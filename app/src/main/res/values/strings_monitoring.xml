@@ -1,0 +1,6 @@
+<resources>
+    <string name="history_io_failure">历史记录读写失败，当前显示的内容可能不是最新的。</string>
+    <string name="history_read_again">重新读取</string>
+    <string name="receiver_epoch_summary">本次已处理 %1$d 个原始历元，RINEX 缓存 %2$d 个。</string>
+    <string name="receiver_epoch_time_warning">%1$d 个历元使用接收时的 UTC 时间，检测到 %2$d 次接收机时钟跳变。</string>
+</resources>

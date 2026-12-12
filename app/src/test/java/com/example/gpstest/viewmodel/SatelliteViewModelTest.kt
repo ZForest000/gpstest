@@ -130,6 +130,7 @@ class SatelliteViewModelTest {
                     makeSatellite(svid = 3, usedInFix = false, cn0DbHz = 0f), // searching
                 )
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns flowOf(GnssData(sats))
             val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
             every { historyRepository.historySnapshots } returns flowOf(emptyList())
@@ -152,6 +153,7 @@ class SatelliteViewModelTest {
     fun `startListening sets Error state when repository flow throws`() =
         runTest(testDispatcher) {
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns
                 kotlinx.coroutines.flow.flow {
                     throw RuntimeException("sensor unavailable")
@@ -175,6 +177,7 @@ class SatelliteViewModelTest {
         runTest(testDispatcher) {
             val dataFlow = MutableSharedFlow<GnssData>(extraBufferCapacity = 70)
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns dataFlow
             val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
             every { historyRepository.historySnapshots } returns flowOf(emptyList())
@@ -201,6 +204,7 @@ class SatelliteViewModelTest {
         runTest(testDispatcher) {
             val dataFlow = MutableSharedFlow<GnssData>(extraBufferCapacity = 10)
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns dataFlow
             val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
             every { historyRepository.historySnapshots } returns flowOf(emptyList())
@@ -224,6 +228,7 @@ class SatelliteViewModelTest {
         runTest(testDispatcher) {
             val dataFlow = MutableSharedFlow<GnssData>(extraBufferCapacity = 10)
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns dataFlow
             val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
             every { historyRepository.historySnapshots } returns flowOf(emptyList())
@@ -247,6 +252,7 @@ class SatelliteViewModelTest {
     fun `resetTtff returns ttffState to Measuring`() =
         runTest(testDispatcher) {
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
             val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
             every { historyRepository.historySnapshots } returns flowOf(emptyList())
@@ -261,15 +267,17 @@ class SatelliteViewModelTest {
     // --- 信号历史环形缓冲 ---
 
     @Test
-    fun `signal history caps at 60 readings per satellite`() =
+    fun `signal history retains the last 60 seconds per signal`() =
         runTest(testDispatcher) {
             val dataFlow = MutableSharedFlow<GnssData>(extraBufferCapacity = 100)
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns dataFlow
             val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
             every { historyRepository.historySnapshots } returns flowOf(emptyList())
 
-            val viewModel = SatelliteViewModel(application, repository, historyRepository)
+            var elapsed = 0L
+            val viewModel = SatelliteViewModel(application, repository, historyRepository, elapsedRealtime = { elapsed })
             viewModel.startListening()
             advanceUntilIdle()
 
@@ -277,6 +285,8 @@ class SatelliteViewModelTest {
             val sat = makeSatellite(svid = 7, constellation = Constellation.GPS, cn0DbHz = 40f)
             repeat(61) {
                 dataFlow.emit(GnssData(listOf(sat)))
+                testScheduler.runCurrent()
+                elapsed += 1_000L
             }
             advanceUntilIdle()
 
@@ -289,6 +299,7 @@ class SatelliteViewModelTest {
         runTest(testDispatcher) {
             val dataFlow = MutableSharedFlow<GnssData>(extraBufferCapacity = 10)
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns dataFlow
             val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
             every { historyRepository.historySnapshots } returns flowOf(emptyList())
@@ -310,6 +321,7 @@ class SatelliteViewModelTest {
     fun `getSignalHistoryForSatellite returns empty list when no history`() =
         runTest(testDispatcher) {
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
             val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
             every { historyRepository.historySnapshots } returns flowOf(emptyList())
@@ -326,6 +338,7 @@ class SatelliteViewModelTest {
     fun `setPermissionDenied sets uiState to PermissionRequired`() =
         runTest(testDispatcher) {
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
             val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
             every { historyRepository.historySnapshots } returns flowOf(emptyList())
@@ -343,6 +356,7 @@ class SatelliteViewModelTest {
     fun `ViewModel works with null historyRepository`() =
         runTest(testDispatcher) {
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
 
             val viewModel = SatelliteViewModel(application, repository, historyRepository = null)
@@ -360,6 +374,7 @@ class SatelliteViewModelTest {
     fun `historySnapshots reflects historyRepository flow`() =
         runTest(testDispatcher) {
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
             val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
             val snapshot = SatelliteHistorySnapshot.fromSatellites(emptyList(), 1000L)
@@ -378,6 +393,7 @@ class SatelliteViewModelTest {
     fun `clearHistory delegates to repository and empties state`() =
         runTest(testDispatcher) {
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
             val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
             val snapshot = SatelliteHistorySnapshot.fromSatellites(emptyList(), 1000L)
@@ -401,6 +417,7 @@ class SatelliteViewModelTest {
             val sats = listOf(makeSatellite(svid = 1), makeSatellite(svid = 2))
             val dataFlow = MutableSharedFlow<GnssData>(extraBufferCapacity = 10)
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns dataFlow
             val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
             every { historyRepository.historySnapshots } returns flowOf(emptyList())
@@ -421,6 +438,7 @@ class SatelliteViewModelTest {
     fun `saveSnapshotNow does nothing when not in Success state`() =
         runTest(testDispatcher) {
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
             val historyRepository: SatelliteHistoryRepository = mockk(relaxed = true)
             every { historyRepository.historySnapshots } returns flowOf(emptyList())
@@ -439,6 +457,7 @@ class SatelliteViewModelTest {
     fun `capabilityProbes show NOT_LISTENING before start and OBSERVING after`() =
         runTest(testDispatcher) {
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
             every { repository.getNavigationMessages() } returns emptyFlow()
             every { repository.getAntennaInfos() } returns flowOf(emptyList())
@@ -464,6 +483,7 @@ class SatelliteViewModelTest {
         runTest(testDispatcher) {
             val dataFlow = MutableSharedFlow<GnssData>(extraBufferCapacity = 10)
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns dataFlow
             every { repository.getNavigationMessages() } returns emptyFlow()
             every { repository.getAntennaInfos() } returns flowOf(emptyList())
@@ -486,6 +506,7 @@ class SatelliteViewModelTest {
     fun `capabilityProbes marks ANTENNA_INFO OBSERVED on non-empty list`() =
         runTest(testDispatcher) {
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
             every { repository.getNavigationMessages() } returns emptyFlow()
             every { repository.getAntennaInfos() } returns flowOf(listOf(makeAntennaInfo()))
@@ -505,6 +526,7 @@ class SatelliteViewModelTest {
     fun `capabilityProbes marks NAVIGATION_MESSAGES OBSERVED on first frame`() =
         runTest(testDispatcher) {
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
             every { repository.getNavigationMessages() } returns flowOf(makeFrame())
             every { repository.getAntennaInfos() } returns flowOf(emptyList())
@@ -525,6 +547,7 @@ class SatelliteViewModelTest {
         runTest(testDispatcher) {
             var fakeElapsed = 0L
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns flowOf(GnssData(emptyList()))
             every { repository.getNavigationMessages() } returns emptyFlow()
             every { repository.getAntennaInfos() } returns flowOf(emptyList())
@@ -553,6 +576,7 @@ class SatelliteViewModelTest {
         runTest(testDispatcher) {
             val dataFlow = MutableSharedFlow<GnssData>(extraBufferCapacity = 10)
             val repository: GnssRepository = mockk()
+            every { repository.getMeasurementEpochs() } returns emptyFlow()
             every { repository.getGnssData() } returns dataFlow
             every { repository.getNavigationMessages() } returns emptyFlow()
             every { repository.getAntennaInfos() } returns flowOf(emptyList())

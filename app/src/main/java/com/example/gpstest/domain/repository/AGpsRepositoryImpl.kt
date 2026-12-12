@@ -10,12 +10,16 @@ import com.example.gpstest.data.source.AGpsDataSource
 import com.example.gpstest.data.source.AGpsDownloader
 import com.example.gpstest.data.validator.XtraDataValidator
 import com.example.gpstest.domain.model.AGpsInjectionRecord
+import com.example.gpstest.domain.model.AGpsRequest
 import com.example.gpstest.domain.model.AGpsSettings
 import com.example.gpstest.domain.model.AGpsStatus
 import com.example.gpstest.domain.model.DataStatus
 import com.example.gpstest.domain.model.GnssSatellite
 import com.example.gpstest.domain.model.InjectionSource
 import com.example.gpstest.domain.model.InjectionType
+import com.example.gpstest.service.AGpsUpdateWorker
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,18 +27,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.util.UUID
 
-/**
- * A-GPS 仓库实现。核心编排器：下载 → 验证 → 注入 → 状态跟踪。
- *
- * 实现多 URL 回落策略：用户配置 URL → 3 个 Qualcomm 默认地址。
- * 通过 [LocationManager.sendExtraCommand] 将 XTRA 数据的 URL 直接传递给
- * GPS HAL（硬件层内部处理下载），避免在 Java/Kotlin 层复制大二进制数据。
- *
- * 注入历史采用写穿缓存：内存 [MutableStateFlow] + [AGpsInjectionHistoryStore] 持久化。
- * 调用方应在启动时调用 [hydrateHistory] 加载已保存记录。
- */
+/** 串行管理前台和 WorkManager 的 A-GPS 请求、历史及接收机观测。 */
 class AGpsRepositoryImpl(
     private val context: Context,
     private val dataSource: AGpsDataSource,
@@ -43,349 +40,236 @@ class AGpsRepositoryImpl(
     private val settingsStore: AGpsSettingsStore,
     private val historyStore: AGpsInjectionHistoryStore,
     private val validator: XtraDataValidator = XtraDataValidator(),
+    private val scheduleUpdate: (AGpsSettings) -> Unit = { settings ->
+        if (settings.autoUpdateEnabled) {
+            AGpsUpdateWorker.schedule(context, settings.updateIntervalHours)
+        } else {
+            AGpsUpdateWorker.cancel(context)
+        }
+    },
+    private val currentTimeMillis: () -> Long = System::currentTimeMillis,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) : AGpsRepository {
     companion object {
         private const val TAG = "AGpsRepository"
-
-        // GPS 广播星历每 2 小时更新，有效期约 4 小时；超期后卫星钟差预报发散，精度下降
-        private const val EPHEMERIS_VALID_HOURS = 4L
-
-        // 历书为粗轨道信息，有效期数周至数月，保守用 30 天
-        private const val ALMANAC_VALID_DAYS = 30L
-
-        // 时间注入后接收机内部时钟漂移约 1μs/天，24h 内可接受
-        private const val TIME_VALID_HOURS = 24L
-
-        // 至少 50% 可见卫星有有效星历或历书才认为注入成功
-        // 低于此比例常意味着数据过期或下载了错误文件（如 HTML 错误页面）
-        private const val MIN_SUCCESS_RATIO = 0.5f
-
         private const val IMPORT_CACHE_FILE_NAME = "agps_import_xtra.bin"
+        private const val MAX_HISTORY_RECORDS = 50
+        private const val OBSERVATION_MAX_AGE_NANOS = 60_000_000_000L
     }
 
+    private val operationMutex = Mutex()
     private val _status = MutableStateFlow(AGpsStatus())
     override val status: Flow<AGpsStatus> = _status.asStateFlow()
-
     override val settings: Flow<AGpsSettings> = settingsStore.settings
+    override val injectionHistory: Flow<List<AGpsInjectionRecord>> = historyStore.history
 
-    private val _injectionHistory = MutableStateFlow<List<AGpsInjectionRecord>>(emptyList())
-    override val injectionHistory: Flow<List<AGpsInjectionRecord>> = _injectionHistory.asStateFlow()
+    private var lastRequestNanos: Long? = null
+    private var lastObservationNanos: Long? = null
 
-    // 串行化历史读写，避免 Worker 空内存 / hydrate 竞态把 DataStore 历史覆盖成单条
-    private val historyMutex = Mutex()
+    override suspend fun downloadAndInject(): Result<Unit> =
+        operationMutex.withLock {
+            submit(InjectionType.XTRA, InjectionSource.MANUAL) {
+                submitDownloaded(settings.first())
+            }
+        }
 
-    // 回落策略：先尝试用户配置的 URL，失败后依次尝试 3 个默认地址
-    // 每种 URL 的下载 + 注入均失败后才切换下一个
-    override suspend fun downloadAndInject(): Result<Unit> {
-        Timber.tag(TAG).d("downloadAndInject: Starting...")
-        val currentSettings = settings.first()
+    override suspend fun runAutomaticUpdate(): Result<Unit> =
+        operationMutex.withLock {
+            capture {
+                val currentSettings = settings.first()
+                if (currentSettings.autoUpdateEnabled) {
+                    submit(
+                        type = InjectionType.XTRA,
+                        source = InjectionSource.AUTO_DOWNLOAD,
+                        onSubmitted = { settingsStore.updateLastAutoUpdateTime(it) },
+                    ) { submitDownloaded(currentSettings) }.getOrThrow()
+                }
+            }
+        }
+
+    private suspend fun submitDownloaded(settings: AGpsSettings): Result<Unit> {
         val urls =
-            (listOf(currentSettings.downloadUrl) + downloader.getDefaultUrls())
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
+            (listOf(settings.downloadUrl) + downloader.getDefaultUrls())
+                .map(String::trim)
+                .filter(String::isNotEmpty)
                 .distinct()
         val errors = mutableListOf<String>()
-
         for (url in urls) {
-            Timber.tag(TAG).d("downloadAndInject: Verifying download source: $url")
-            val downloadResult = downloader.download(url)
-
-            if (downloadResult.isFailure) {
-                val error = downloadResult.exceptionOrNull()?.message ?: "Unknown error"
-                Timber.tag(TAG).w("downloadAndInject: Download failed: $error")
-                errors.add("Download($url): $error")
+            val download = capture { downloader.download(url).getOrThrow() }
+            val data = download.getOrNull()
+            if (data == null || data.isEmpty()) {
+                errors.add("Download($url): ${download.exceptionOrNull()?.message ?: "Empty data"}")
                 continue
             }
+            val request = capture { dataSource.injectXtraFromUrl(url).getOrThrow() }
+            if (request.isSuccess) return request
+            errors.add("Dispatch($url): ${request.exceptionOrNull()?.message ?: "Unknown error"}")
+        }
+        return Result.failure(IllegalStateException("All A-GPS request attempts failed: ${errors.joinToString("; ")}"))
+    }
 
-            val data = downloadResult.getOrThrow()
-            if (data.isEmpty()) {
-                val error = "Empty data"
-                Timber.tag(TAG).w("downloadAndInject: Download returned empty data from $url")
-                errors.add("Download($url): $error")
-                continue
-            }
+    override suspend fun injectTime(): Result<Unit> =
+        operationMutex.withLock {
+            submit(InjectionType.TIME, InjectionSource.MANUAL) { dataSource.injectTime(currentTimeMillis()) }
+        }
 
-            Timber.tag(TAG).d("downloadAndInject: Download verified (${data.size} bytes), injecting via URL")
-            val injectResult = dataSource.injectXtraFromUrl(url)
+    override suspend fun clearApsData(): Result<Unit> =
+        operationMutex.withLock {
+            submit(InjectionType.CLEAR, InjectionSource.MANUAL) { dataSource.clearApsData() }
+        }
 
-            if (injectResult.isSuccess) {
-                Timber.tag(TAG).d("downloadAndInject: URL injection command accepted")
-                addRecord(InjectionType.XTRA, InjectionSource.AUTO_DOWNLOAD, true)
-                updateStatusAfterInjection()
-                return Result.success(Unit)
-            } else {
-                val error = injectResult.exceptionOrNull()?.message ?: "Unknown error"
-                Timber.tag(TAG).w("downloadAndInject: URL injection failed: $error")
-                errors.add("Inject($url): $error")
+    override suspend fun importAndInject(fileUri: String): Result<Unit> =
+        operationMutex.withLock {
+            submit(InjectionType.XTRA, InjectionSource.MANUAL) {
+                val read = fileHandler.readFile(Uri.parse(fileUri))
+                val data =
+                    read.getOrElse { cause ->
+                        cause.rethrowCancellation()
+                        return@submit Result.failure(readableError(cause, R.string.agps_file_read_fail))
+                    }
+                val validation = validator.validate(data, sourceUrl = fileUri)
+                if (!validation.isValid) {
+                    return@submit Result.failure(IllegalArgumentException(validation.details ?: context.getString(R.string.agps_validation_fail)))
+                }
+                val saved = fileHandler.writeCacheFile(IMPORT_CACHE_FILE_NAME, data)
+                val file =
+                    saved.getOrElse { cause ->
+                        cause.rethrowCancellation()
+                        return@submit Result.failure(readableError(cause, R.string.agps_cache_write_fail))
+                    }
+                dataSource.injectXtraFromUrl("file://${file.absolutePath}")
             }
         }
 
-        val allErrors = errors.joinToString("; ")
-        Timber.tag(TAG).e("downloadAndInject: All methods failed: $allErrors")
-        addRecord(InjectionType.XTRA, InjectionSource.AUTO_DOWNLOAD, false, allErrors)
-        return Result.failure(Exception("All download and injection methods failed: $allErrors"))
-    }
-
-    override suspend fun injectTime(): Result<Unit> {
-        Timber.tag(TAG).d("injectTime: Starting...")
-        val result = dataSource.injectTime(System.currentTimeMillis())
-
-        addRecord(
-            InjectionType.TIME,
-            InjectionSource.MANUAL,
-            result.isSuccess,
-            result.exceptionOrNull()?.message,
-        )
-
-        if (result.isSuccess) {
-            updateTimeStatusAfterInjection()
+    // The device API is not reversible. After it returns, persist its outcome with
+    // the same lock even if the initiating ViewModel or Worker is cancelled.
+    private suspend fun submit(
+        type: InjectionType,
+        source: InjectionSource,
+        onSubmitted: suspend (Long) -> Unit = {},
+        operation: suspend () -> Result<Unit>,
+    ): Result<Unit> {
+        val result = capture { operation().getOrThrow() }
+        val timestamp = currentTimeMillis()
+        val requestNanos = nanoTime()
+        return withContext(NonCancellable) {
+            var persistenceFailure: Exception? = null
+            try {
+                val record =
+                    AGpsInjectionRecord(
+                        id = UUID.randomUUID().toString(),
+                        type = type,
+                        source = source,
+                        timestamp = timestamp,
+                        success = result.isSuccess,
+                        errorMessage = result.exceptionOrNull()?.message,
+                    )
+                val existing = historyStore.history.first()
+                historyStore.replaceAll((listOf(record) + existing).take(MAX_HISTORY_RECORDS))
+                if (result.isSuccess) onSubmitted(timestamp)
+            } catch (error: Exception) {
+                Timber.tag(TAG).e(error, "A-GPS operation history could not be saved")
+                persistenceFailure = error
+            }
+            if (result.isSuccess) {
+                lastRequestNanos = requestNanos
+                lastObservationNanos = null
+                _status.value = AGpsStatus(lastRequest = AGpsRequest(type, timestamp))
+            }
+            val saveError = persistenceFailure
+            when {
+                result.isFailure -> result
+                saveError != null ->
+                    Result.failure(
+                        AGpsRequestHistoryException(context.getString(R.string.agps_request_history_unsaved), saveError),
+                    )
+                else -> result
+            }
         }
-
-        Timber.tag(TAG).d(
-            "injectTime: Result: ${if (result.isSuccess) "success" else result.exceptionOrNull()?.message}",
-        )
-        return result
     }
 
-    override suspend fun clearApsData(): Result<Unit> {
-        Timber.tag(TAG).d("clearApsData: Starting...")
-        val result = dataSource.clearApsData()
-
-        if (result.isSuccess) {
+    override suspend fun observeReceiverData(
+        satellites: List<GnssSatellite>,
+        observedAtNanos: Long,
+    ): Boolean =
+        operationMutex.withLock {
+            val age = nanoTime() - observedAtNanos
+            val afterRequest = lastRequestNanos?.let { observedAtNanos - it > 0L } ?: true
+            val isNew = lastObservationNanos?.let { observedAtNanos - it > 0L } ?: true
+            if (satellites.isEmpty() || age !in 0..OBSERVATION_MAX_AGE_NANOS || !afterRequest || !isNew) {
+                return@withLock false
+            }
+            // A multi-frequency satellite only contributes once to coverage.
+            val bySatellite = satellites.groupBy { it.rawConstellationType to it.svid }
+            val total = bySatellite.size
+            val ephemeris = bySatellite.values.count { rows -> rows.any(GnssSatellite::hasEphemeris) }
+            val almanac = bySatellite.values.count { rows -> rows.any(GnssSatellite::hasAlmanac) }
+            lastObservationNanos = observedAtNanos
             _status.update {
                 it.copy(
-                    timeStatus = DataStatus.UNKNOWN,
-                    ephemerisStatus = DataStatus.UNKNOWN,
-                    almanacStatus = DataStatus.UNKNOWN,
-                    lastInjectionTime = null,
+                    ephemerisStatus = observedStatus(ephemeris, total),
+                    almanacStatus = observedStatus(almanac, total),
+                    receiverObservationTime = currentTimeMillis() - age / 1_000_000L,
                 )
             }
-            Timber.tag(TAG).d("clearApsData: Success, status reset to UNKNOWN")
-        } else {
-            Timber.tag(TAG).e("clearApsData: Failed: ${result.exceptionOrNull()?.message}")
+            true
         }
 
-        return result
-    }
-
-    // 间接验证法：Android LocationManager API 不提供"注入是否成功"的反馈，
-    // 因此改为统计注入后可见卫星中 hasEphemeris/hasAlmanac 的比例来推断
-    override suspend fun verifyInjection(satellites: List<GnssSatellite>): InjectionVerification {
-        if (satellites.isEmpty()) {
-            Timber.tag(TAG).d("verifyInjection: No satellites to verify")
-            return InjectionVerification(
-                satellitesWithEphemeris = 0,
-                satellitesWithAlmanac = 0,
-                totalSatellites = 0,
-                ephemerisRatio = 0f,
-                almanacRatio = 0f,
-                isSuccess = false,
-            )
+    private fun observedStatus(
+        count: Int,
+        total: Int,
+    ): DataStatus =
+        when {
+            count == 0 -> DataStatus.MISSING
+            count == total -> DataStatus.VALID
+            else -> DataStatus.PARTIAL
         }
 
-        val withEphemeris = satellites.count { it.hasEphemeris }
-        val withAlmanac = satellites.count { it.hasAlmanac }
-        val total = satellites.size
-
-        val ephemerisRatio = withEphemeris.toFloat() / total
-        val almanacRatio = withAlmanac.toFloat() / total
-
-        val isSuccess = ephemerisRatio >= MIN_SUCCESS_RATIO || almanacRatio >= MIN_SUCCESS_RATIO
-
-        Timber.tag(TAG).d(
-            "verifyInjection: ephemeris=$withEphemeris/$total (${(ephemerisRatio * 100).toInt()}%), " +
-                "almanac=$withAlmanac/$total (${(almanacRatio * 100).toInt()}%), success=$isSuccess",
-        )
-
-        val newStatus =
-            _status.value.copy(
-                ephemerisStatus =
-                    when {
-                        ephemerisRatio >= 0.7f -> DataStatus.VALID
-                        ephemerisRatio >= 0.3f -> DataStatus.PARTIAL
-                        total > 0 -> DataStatus.EXPIRED
-                        else -> DataStatus.UNKNOWN
-                    },
-                almanacStatus =
-                    when {
-                        almanacRatio >= 0.7f -> DataStatus.VALID
-                        almanacRatio >= 0.3f -> DataStatus.PARTIAL
-                        total > 0 -> DataStatus.EXPIRED
-                        else -> DataStatus.UNKNOWN
-                    },
-            )
-        _status.value = newStatus
-
-        return InjectionVerification(
-            satellitesWithEphemeris = withEphemeris,
-            satellitesWithAlmanac = withAlmanac,
-            totalSatellites = total,
-            ephemerisRatio = ephemerisRatio,
-            almanacRatio = almanacRatio,
-            isSuccess = isSuccess,
-        )
-    }
-
-    // 基于时间衰减模型更新数据状态，不查询 GPS 硬件
-    // 星历 4h 内 VALID，4-8h PARTIAL，之后 EXPIRED
-    // 历书 30 天内 VALID，之后 EXPIRED
     override suspend fun refreshStatus() {
-        val currentStatus = _status.value
-        val now = System.currentTimeMillis()
-        val timeReference = listOfNotNull(currentStatus.lastUpdateTime, currentStatus.lastInjectionTime).maxOrNull()
-        val timeStatus =
-            if (timeReference != null) {
-                val elapsedHours = (now - timeReference) / (1000 * 60 * 60)
-                if (elapsedHours < TIME_VALID_HOURS) DataStatus.VALID else DataStatus.EXPIRED
-            } else {
-                DataStatus.UNKNOWN
+        operationMutex.withLock {
+            val age = lastObservationNanos?.let { nanoTime() - it }
+            if (age != null && age !in 0..OBSERVATION_MAX_AGE_NANOS) {
+                lastObservationNanos = null
+                _status.update { it.withoutReceiverObservation() }
             }
-        val ephemerisStatus =
-            if (currentStatus.lastInjectionTime != null) {
-                val elapsedHours = (now - currentStatus.lastInjectionTime) / (1000 * 60 * 60)
-                when {
-                    elapsedHours < EPHEMERIS_VALID_HOURS -> DataStatus.VALID
-                    elapsedHours < EPHEMERIS_VALID_HOURS * 2 -> DataStatus.PARTIAL
-                    else -> DataStatus.EXPIRED
-                }
-            } else {
-                DataStatus.UNKNOWN
-            }
-        val almanacStatus =
-            if (currentStatus.lastInjectionTime != null) {
-                val elapsedHours = (now - currentStatus.lastInjectionTime) / (1000 * 60 * 60)
-                if (elapsedHours < ALMANAC_VALID_DAYS * 24) DataStatus.VALID else DataStatus.EXPIRED
-            } else {
-                DataStatus.UNKNOWN
-            }
-        val newStatus =
-            currentStatus.copy(
-                timeStatus = timeStatus,
-                ephemerisStatus = ephemerisStatus,
-                almanacStatus = almanacStatus,
-            )
-        _status.value = newStatus
+        }
+    }
+
+    override suspend fun clearReceiverObservation() {
+        operationMutex.withLock {
+            lastObservationNanos = null
+            _status.update(AGpsStatus::withoutReceiverObservation)
+        }
     }
 
     override suspend fun updateSettings(settings: AGpsSettings) {
-        settingsStore.updateSettings(settings)
-    }
-
-    override suspend fun hydrateHistory() {
-        historyMutex.withLock {
-            _injectionHistory.value = historyStore.history.first()
+        operationMutex.withLock {
+            settingsStore.updateSettings(settings)
+            scheduleUpdate(settings)
         }
     }
 
     override suspend fun clearInjectionHistory() {
-        historyMutex.withLock {
-            _injectionHistory.value = emptyList()
-            historyStore.clear()
-        }
+        operationMutex.withLock { historyStore.clear() }
     }
 
-    override suspend fun importAndInject(fileUri: String): Result<Unit> {
-        Timber.tag(TAG).d("importAndInject: $fileUri")
+    private fun readableError(
+        cause: Throwable,
+        fallback: Int,
+    ): Throwable = if (cause.message == null) IllegalStateException(context.getString(fallback), cause) else cause
 
-        val uri = Uri.parse(fileUri)
-        val readResult = fileHandler.readFile(uri)
-        if (readResult.isFailure) {
-            val error =
-                readResult.exceptionOrNull()?.message
-                    ?: context.getString(R.string.agps_file_read_fail)
-            Timber.tag(TAG).e("importAndInject: read failed: $error")
-            addRecord(InjectionType.XTRA, InjectionSource.MANUAL, false, error)
-            return Result.failure(readResult.exceptionOrNull() ?: Exception(error))
-        }
-
-        val data = readResult.getOrThrow()
-        val validationResult = validator.validate(data, sourceUrl = fileUri)
-        if (!validationResult.isValid) {
-            val error =
-                validationResult.details
-                    ?: context.getString(R.string.agps_validation_fail)
-            Timber.tag(TAG).e("importAndInject: validation failed: $error")
-            addRecord(InjectionType.XTRA, InjectionSource.MANUAL, false, error)
-            return Result.failure(Exception(error))
-        }
-
-        val writeResult = fileHandler.writeCacheFile(IMPORT_CACHE_FILE_NAME, data)
-        if (writeResult.isFailure) {
-            val error =
-                writeResult.exceptionOrNull()?.message
-                    ?: context.getString(R.string.agps_cache_write_fail)
-            Timber.tag(TAG).e("importAndInject: cache write failed: $error")
-            addRecord(InjectionType.XTRA, InjectionSource.MANUAL, false, error)
-            return Result.failure(writeResult.exceptionOrNull() ?: Exception(error))
-        }
-
-        val file = writeResult.getOrThrow()
-        val injectUrl = "file://${file.absolutePath}"
-        Timber.tag(TAG).d("importAndInject: injecting via $injectUrl")
-        val injectResult = dataSource.injectXtraFromUrl(injectUrl)
-
-        if (injectResult.isSuccess) {
-            Timber.tag(TAG).d("importAndInject: success")
-            addRecord(InjectionType.XTRA, InjectionSource.MANUAL, true)
-            updateStatusAfterInjection()
-            return Result.success(Unit)
-        }
-
-        val error =
-            injectResult.exceptionOrNull()?.message
-                ?: context.getString(R.string.agps_inject_fail)
-        Timber.tag(TAG).e("importAndInject: inject failed: $error")
-        addRecord(InjectionType.XTRA, InjectionSource.MANUAL, false, error)
-        return Result.failure(injectResult.exceptionOrNull() ?: Exception(error))
+    private fun Throwable.rethrowCancellation() {
+        if (this is CancellationException) throw this
     }
 
-    private suspend fun addRecord(
-        type: InjectionType,
-        source: InjectionSource,
-        success: Boolean,
-        errorMessage: String? = null,
-    ) {
-        val record =
-            AGpsInjectionRecord(
-                id = System.currentTimeMillis().toString(),
-                type = type,
-                source = source,
-                timestamp = System.currentTimeMillis(),
-                success = success,
-                errorMessage = errorMessage,
-            )
-
-        historyMutex.withLock {
-            // 始终以 store 为权威源合并，避免未 hydrate 的空内存写穿抹掉已有记录
-            val existing = historyStore.history.first()
-            val updated = (listOf(record) + existing).take(50)
-            historyStore.replaceAll(updated)
-            _injectionHistory.value = updated
+    private suspend fun <T> capture(action: suspend () -> T): Result<T> =
+        try {
+            Result.success(action())
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Result.failure(error)
         }
-    }
-
-    private fun updateStatusAfterInjection() {
-        val now = System.currentTimeMillis()
-        _status.update {
-            it.copy(
-                timeStatus = DataStatus.VALID,
-                ephemerisStatus = DataStatus.VALID,
-                almanacStatus = DataStatus.VALID,
-                lastUpdateTime = now,
-                lastInjectionTime = now,
-            )
-        }
-    }
-
-    private fun updateTimeStatusAfterInjection() {
-        val now = System.currentTimeMillis()
-        _status.update {
-            it.copy(
-                timeStatus = DataStatus.VALID,
-                lastUpdateTime = now,
-            )
-        }
-    }
 
     override suspend fun validateFile(fileUri: String): FileValidationResult {
         Timber.tag(TAG).d("validateFile: $fileUri")

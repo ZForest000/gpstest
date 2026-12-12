@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="permission_precise_required">Precise location required</string>
+    <string name="permission_approximate_only_message">Only approximate location is allowed, so the app cannot collect raw GNSS data. Enable precise location in the system app permission settings.</string>
+</resources>

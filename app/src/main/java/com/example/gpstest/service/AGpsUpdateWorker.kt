@@ -8,14 +8,14 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.gpstest.AppDependencies
 import com.example.gpstest.GpsTestApplication
-import kotlinx.coroutines.flow.first
+import com.example.gpstest.domain.repository.AGpsRequestHistoryException
 import java.util.concurrent.TimeUnit
 
 /**
  * WorkManager 周期性后台任务，定期下载并注入 A-GPS 预测数据。
  *
- * 自动更新间隔由 [AGpsSettings.updateIntervalHours] 控制。
- * 失败时 WorkManager 自动以指数退避重试。
+ * 自动更新间隔由 A-GPS 设置控制。
+ * 仅在请求无法提交时由 WorkManager 重试；已提交但历史写入失败不会重发。
  * 未启用自动更新时直接返回 [Result.success] 跳过执行。
  */
 class AGpsUpdateWorker(
@@ -26,24 +26,11 @@ class AGpsUpdateWorker(
         get() = (applicationContext as GpsTestApplication).dependencies
 
     override suspend fun doWork(): Result {
-        val settingsStore = dependencies.agpsSettingsStore
-        val settings = settingsStore.settings.first()
-
-        if (!settings.autoUpdateEnabled) {
-            return Result.success()
-        }
-
-        val repository = dependencies.agpsRepository
-
-        // 先 hydrate，再注入；addRecord 也会 store-merge，双保险防历史被空内存覆盖
-        repository.hydrateHistory()
-        val result = repository.downloadAndInject()
-
-        return if (result.isSuccess) {
-            settingsStore.updateLastAutoUpdateTime(System.currentTimeMillis())
-            Result.success()
-        } else {
-            Result.retry()
+        val result = dependencies.agpsRepository.runAutomaticUpdate()
+        return when (result.exceptionOrNull()) {
+            null -> Result.success()
+            is AGpsRequestHistoryException -> Result.failure()
+            else -> Result.retry()
         }
     }
 

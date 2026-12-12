@@ -1,5 +1,7 @@
 package com.example.gpstest.data.source
 
+import com.example.gpstest.domain.model.DumpsysGnssData
+
 /**
  * 解析 `dumpsys location` 命令输出的 GNSS KPI 块。
  *

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agps_xtra_submitted">XTRA injection requested. Device application is unverified.</string>
+    <string name="agps_time_submitted">Time injection requested. Device application is unverified.</string>
+    <string name="agps_clear_submitted">Aiding data removal requested. Device removal is unverified.</string>
+    <string name="agps_import_submitted">File validated and injection requested. Device application is unverified.</string>
+    <string name="agps_request_history_unsaved">The request was submitted, but its history or automatic update record could not be saved.</string>
+    <string name="agps_settings_update_failed">Could not save or schedule automatic updates.</string>
+    <string name="agps_history_clear_failed">Could not clear the request history.</string>
+    <string name="agps_observe_receiver">Observe receiver aiding data</string>
+    <string name="agps_receiver_observed">Receiver aiding data was observed. This does not verify any specific injection.</string>
+    <string name="agps_receiver_no_observation">No fresh satellite status. Check precise location permission and try under an open sky.</string>
+    <string name="agps_xtra_kind">XTRA injection</string>
+    <string name="agps_history_entry">%1$s · %2$s</string>
+    <string name="agps_request_submitted">Submitted (unverified)</string>
+    <string name="agps_request_failed">Not submitted</string>
+    <string name="agps_last_request">Last request: %1$s · %2$s (device execution unverified)</string>
+    <string name="agps_observed_at">Receiver observation at %s (not attributed to an injection)</string>
+    <string name="agps_aid_observed">Observed</string>
+    <string name="agps_aid_partly_observed">Some satellites</string>
+    <string name="agps_aid_not_observed">Not observed</string>
+    <string name="agps_last_auto_request">Last automatic request: %s</string>
+    <string name="agps_operation_history">Request history</string>
+    <string name="agps_receiver_permission_required">Precise location permission is required to observe receiver data.</string>
+</resources>

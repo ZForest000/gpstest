@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.gpstest.domain.model.SatelliteHistoryEntry
 import com.example.gpstest.domain.model.SatelliteHistorySnapshot
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.builtins.ListSerializer
@@ -18,12 +19,10 @@ private val Context.historyDataStore: DataStore<Preferences> by preferencesDataS
 internal class SatelliteHistoryDataStore(
     private val context: Context,
 ) : LegacySatelliteHistoryStore {
-    private val json = Json { ignoreUnknownKeys = true }
-
     override suspend fun readLegacyHistory(): LegacySatelliteHistory {
         val preferences = context.historyDataStore.data.first()
-        return LegacySatelliteHistory(
-            snapshots = decodeSnapshots(preferences[SNAPSHOTS_KEY]),
+        return decodeLegacySatelliteHistory(
+            jsonString = preferences[SNAPSHOTS_KEY],
             markerWritten = preferences[ROOM_MIGRATED_KEY] == true,
         )
     }
@@ -41,18 +40,28 @@ internal class SatelliteHistoryDataStore(
         }
     }
 
-    private fun decodeSnapshots(jsonString: String?): List<SatelliteHistorySnapshot> =
-        try {
-            json.decodeFromString(
-                ListSerializer(SatelliteHistorySnapshot.serializer()),
-                jsonString ?: "[]",
-            )
-        } catch (_: Exception) {
-            emptyList()
-        }
-
     private companion object {
         val SNAPSHOTS_KEY = stringPreferencesKey("snapshots_history")
         val ROOM_MIGRATED_KEY = booleanPreferencesKey("room_history_migrated")
     }
 }
+
+private val legacyJson = Json { ignoreUnknownKeys = true }
+private val snapshotSerializer = ListSerializer(SatelliteHistorySnapshot.serializer())
+private val entrySerializer = ListSerializer(SatelliteHistoryEntry.serializer())
+
+internal fun decodeLegacySatelliteHistory(
+    jsonString: String?,
+    markerWritten: Boolean,
+): LegacySatelliteHistory =
+    try {
+        val snapshots = if (jsonString == null) emptyList() else legacyJson.decodeFromString(snapshotSerializer, jsonString)
+        snapshots.forEach { snapshot ->
+            // getEntries() intentionally masks decoding errors for presentation; do not use it to validate an import.
+            val entries = Json.decodeFromString(entrySerializer, snapshot.entriesJson)
+            require(entries.all { it.timestamp == snapshot.timestamp })
+        }
+        LegacySatelliteHistory.Decoded(snapshots, markerWritten)
+    } catch (_: IllegalArgumentException) {
+        LegacySatelliteHistory.Corrupt
+    }

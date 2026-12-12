@@ -3,12 +3,16 @@ package com.example.gpstest.domain.repository
 import com.example.gpstest.domain.model.AntennaInfo
 import com.example.gpstest.domain.model.GnssCapabilitiesInfo
 import com.example.gpstest.domain.model.GnssData
+import com.example.gpstest.domain.model.GnssMeasurementEpoch
 import com.example.gpstest.domain.model.NavigationMessageFrame
 import com.example.gpstest.domain.model.NmeaSentence
 import kotlinx.coroutines.flow.Flow
 
 interface GnssRepository {
     fun getGnssData(): Flow<GnssData>
+
+    /** 仅测量事件产生历元。记录和解算不可使用采样后的展示快照。 */
+    fun getMeasurementEpochs(): Flow<GnssMeasurementEpoch>
 
     /**
      * 原始 NMEA 报文流，直接透传数据源，**不**参与 [getGnssData] 的 250ms 采样。

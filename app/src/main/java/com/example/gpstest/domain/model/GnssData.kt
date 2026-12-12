@@ -1,7 +1,5 @@
 package com.example.gpstest.domain.model
 
-import com.example.gpstest.data.source.DumpsysGnssData
-
 data class GnssData(
     val satellites: List<GnssSatellite>,
     val location: LocationInfo? = null,

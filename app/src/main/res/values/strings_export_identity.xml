@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rinex_export_no_supported_observations">没有可导出的 RINEX 观测；需要设备提供可识别的频率和信号码。</string>
+</resources>

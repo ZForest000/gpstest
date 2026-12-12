@@ -13,8 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.gpstest.R
-import com.example.gpstest.data.source.DumpsysGnssData
 import com.example.gpstest.data.source.ShizukuHelper
+import com.example.gpstest.domain.model.DumpsysGnssData
 import com.example.gpstest.domain.model.GnssClockData
 import com.example.gpstest.domain.model.GnssData
 

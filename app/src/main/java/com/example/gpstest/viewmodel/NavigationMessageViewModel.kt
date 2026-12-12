@@ -22,7 +22,20 @@ class NavigationMessageViewModel(
     private val buffer = ArrayDeque<NavigationMessageFrame>(MAX_BUFFER)
     private var collectionJob: Job? = null
 
-    fun startListening() {
+    fun onPermissionChanged(granted: Boolean) {
+        if (granted) {
+            startListening()
+        } else {
+            stopListening()
+        }
+    }
+
+    private fun stopListening() {
+        collectionJob?.cancel()
+        collectionJob = null
+    }
+
+    private fun startListening() {
         if (collectionJob?.isActive == true) return
         collectionJob =
             viewModelScope.launch {
@@ -52,7 +65,7 @@ class NavigationMessageViewModel(
     }
 
     override fun onCleared() {
-        collectionJob?.cancel()
+        stopListening()
         super.onCleared()
     }
 

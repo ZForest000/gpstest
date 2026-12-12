@@ -82,9 +82,30 @@ import kotlinx.coroutines.launch
 
 enum class PermissionState {
     GRANTED,
+    APPROXIMATE_ONLY,
     DENIED,
     PERMANENTLY_DENIED,
+    ;
+
+    val opensSettings: Boolean
+        get() = this == APPROXIMATE_ONLY || this == PERMANENTLY_DENIED
 }
+
+internal fun resolveLocationPermissionState(
+    fineGranted: Boolean,
+    coarseGranted: Boolean,
+    showFineRationale: Boolean,
+    deniedWithoutRationale: Boolean,
+): PermissionState =
+    when {
+        fineGranted -> PermissionState.GRANTED
+        coarseGranted -> PermissionState.APPROXIMATE_ONLY
+        deniedWithoutRationale && !showFineRationale -> PermissionState.PERMANENTLY_DENIED
+        else -> PermissionState.DENIED
+    }
+
+private const val LOCATION_PERMISSION_PREFS = "location_permission"
+private const val LOCATION_DENIED_WITHOUT_RATIONALE = "denied_without_rationale"
 
 class MainActivity : ComponentActivity() {
     private val dependencies: AppDependencies
@@ -113,33 +134,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private val agpsViewModel: AGpsViewModel by viewModels {
-        AGpsViewModelFactory(application, dependencies.agpsRepository)
+        AGpsViewModelFactory(application, dependencies.agpsRepository, dependencies.gnssRepository)
     }
 
     private val _permissionState = MutableStateFlow(PermissionState.DENIED)
     val permissionState: StateFlow<PermissionState> = _permissionState.asStateFlow()
 
-    private var hasRequestedPermission = false
+    private val locationPermissionPrefs by lazy { getSharedPreferences(LOCATION_PERMISSION_PREFS, MODE_PRIVATE) }
 
     private val requestPermissionLauncher =
-        registerForActivityResult(
-            ActivityResultContracts.RequestPermission(),
-        ) { isGranted: Boolean ->
-            hasRequestedPermission = true
-            if (isGranted) {
-                _permissionState.value = PermissionState.GRANTED
-                satelliteViewModel.startListening()
-                nmeaViewModel.onPermissionChanged(true)
-                navigationMessageViewModel.startListening()
-            } else {
-                if (!shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
-                    _permissionState.value = PermissionState.PERMANENTLY_DENIED
-                } else {
-                    _permissionState.value = PermissionState.DENIED
-                }
-                satelliteViewModel.setPermissionDenied()
-                nmeaViewModel.onPermissionChanged(false)
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
+            if (permissions.containsKey(Manifest.permission.ACCESS_FINE_LOCATION)) {
+                // A false rationale before the first request is not evidence of a permanent denial.
+                val deniedWithoutRationale =
+                    !permissionGranted(Manifest.permission.ACCESS_FINE_LOCATION) &&
+                        !permissionGranted(Manifest.permission.ACCESS_COARSE_LOCATION) &&
+                        !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
+                locationPermissionPrefs.edit().putBoolean(LOCATION_DENIED_WITHOUT_RATIONALE, deniedWithoutRationale).apply()
             }
+            updatePermissionState()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -165,8 +178,9 @@ class MainActivity : ComponentActivity() {
                         settingsViewModel = settingsViewModel,
                         permissionStateFlow = _permissionState,
                         onRequestPermission = {
-                            hasRequestedPermission = true
-                            requestPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                            requestPermissionLauncher.launch(
+                                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                            )
                         },
                         onOpenAppSettings = { openAppSettings() },
                     )
@@ -180,29 +194,23 @@ class MainActivity : ComponentActivity() {
         updatePermissionState()
     }
 
-    private fun updatePermissionState() {
-        val granted =
-            ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.ACCESS_FINE_LOCATION,
-            ) == PackageManager.PERMISSION_GRANTED
+    private fun permissionGranted(permission: String): Boolean = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
-        if (granted) {
-            _permissionState.value = PermissionState.GRANTED
-            satelliteViewModel.startListening()
-            nmeaViewModel.onPermissionChanged(true)
-            navigationMessageViewModel.startListening()
-        } else {
-            satelliteViewModel.setPermissionDenied()
-            nmeaViewModel.onPermissionChanged(false)
-            if (hasRequestedPermission &&
-                !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
-            ) {
-                _permissionState.value = PermissionState.PERMANENTLY_DENIED
-            } else {
-                _permissionState.value = PermissionState.DENIED
-            }
+    private fun updatePermissionState() {
+        val fineGranted = permissionGranted(Manifest.permission.ACCESS_FINE_LOCATION)
+        val coarseGranted = permissionGranted(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val showFineRationale = shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
+        val deniedWithoutRationale = locationPermissionPrefs.getBoolean(LOCATION_DENIED_WITHOUT_RATIONALE, false)
+        if (deniedWithoutRationale && (fineGranted || coarseGranted || showFineRationale)) {
+            locationPermissionPrefs.edit().remove(LOCATION_DENIED_WITHOUT_RATIONALE).apply()
         }
+        val state = resolveLocationPermissionState(fineGranted, coarseGranted, showFineRationale, deniedWithoutRationale)
+        val grantGnss = state == PermissionState.GRANTED
+        satelliteViewModel.onPermissionChanged(grantGnss)
+        nmeaViewModel.onPermissionChanged(grantGnss)
+        navigationMessageViewModel.onPermissionChanged(grantGnss)
+        agpsViewModel.onLocationPermissionChanged(grantGnss)
+        _permissionState.value = state
     }
 
     private fun openAppSettings() {
@@ -505,6 +513,9 @@ fun GpsTestApp(
                 }
                 NavigationMessageScreen(
                     viewModel = navigationMessageViewModel,
+                    permissionState = permissionState,
+                    onRequestPermission = onRequestPermission,
+                    onOpenAppSettings = onOpenAppSettings,
                     onOpenDrawer = { scope.launch { drawerState.open() } },
                 )
             }
@@ -551,11 +562,12 @@ class SatelliteViewModelFactory(
 class AGpsViewModelFactory(
     private val application: Application,
     private val repository: com.example.gpstest.domain.repository.AGpsRepository,
+    private val gnssRepository: com.example.gpstest.domain.repository.GnssRepository,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(AGpsViewModel::class.java)) {
-            return AGpsViewModel(application, repository) as T
+            return AGpsViewModel(application, repository, gnssRepository) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class")
     }

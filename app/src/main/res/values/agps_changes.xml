@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agps_xtra_submitted">已提交 XTRA 注入请求，设备是否应用尚无法确认。</string>
+    <string name="agps_time_submitted">已提交时间注入请求，设备是否应用尚无法确认。</string>
+    <string name="agps_clear_submitted">已提交辅助数据清除请求，设备是否清除尚无法确认。</string>
+    <string name="agps_import_submitted">文件已校验并提交注入请求，设备是否应用尚无法确认。</string>
+    <string name="agps_request_history_unsaved">请求已提交，但操作历史或自动更新记录保存失败。</string>
+    <string name="agps_settings_update_failed">无法保存或调度自动更新设置。</string>
+    <string name="agps_history_clear_failed">无法清除操作历史。</string>
+    <string name="agps_observe_receiver">查看接收机辅助数据</string>
+    <string name="agps_receiver_observed">已读取接收机报告的辅助数据状态，不能据此确认某次注入。</string>
+    <string name="agps_receiver_no_observation">未收到新的卫星状态。请确认已授予精确位置权限，并尝试到开阔处。</string>
+    <string name="agps_xtra_kind">XTRA 注入</string>
+    <string name="agps_history_entry">%1$s · %2$s</string>
+    <string name="agps_request_submitted">请求已提交（未验证）</string>
+    <string name="agps_request_failed">请求未提交</string>
+    <string name="agps_last_request">最近请求：%1$s · %2$s（设备执行未验证）</string>
+    <string name="agps_observed_at">接收机观测时间：%s（不能归因于某次注入）</string>
+    <string name="agps_aid_observed">已观测到</string>
+    <string name="agps_aid_partly_observed">部分卫星观测到</string>
+    <string name="agps_aid_not_observed">未观测到</string>
+    <string name="agps_last_auto_request">最近自动请求：%s</string>
+    <string name="agps_operation_history">请求历史</string>
+    <string name="agps_receiver_permission_required">查看接收机数据需要精确位置权限。</string>
+</resources>

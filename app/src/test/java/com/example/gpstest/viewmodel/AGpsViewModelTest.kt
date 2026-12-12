@@ -6,22 +6,27 @@ import com.example.gpstest.R
 import com.example.gpstest.domain.model.AGpsSettings
 import com.example.gpstest.domain.model.AGpsStatus
 import com.example.gpstest.domain.model.DataStatus
+import com.example.gpstest.domain.model.GnssData
+import com.example.gpstest.domain.model.GnssSatellite
 import com.example.gpstest.domain.repository.AGpsRepository
 import com.example.gpstest.domain.repository.FileValidationResult
-import com.example.gpstest.service.AGpsUpdateWorker
+import com.example.gpstest.domain.repository.GnssRepository
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
-import io.mockk.mockkObject
-import io.mockk.unmockkObject
+import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -37,7 +42,6 @@ import org.junit.Test
  * 策略：
  * - Dispatchers.setMain(StandardTestDispatcher) 驯化 viewModelScope
  * - AGpsRepository 用 MockK relaxed mock
- * - AGpsUpdateWorker（静态 schedule/cancel）用 mockkObject 桩掉，避免 Robolectric
  */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class AGpsViewModelTest {
@@ -58,47 +62,42 @@ class AGpsViewModelTest {
         every { repository.status } returns statusFlow
         every { repository.settings } returns settingsFlow
         every { repository.injectionHistory } returns historyFlow
-        coEvery { repository.hydrateHistory() } just Runs
-        every { application.getString(R.string.agps_import_success) } returns "文件导入并注入成功"
+        every { application.getString(R.string.agps_import_submitted) } returns "文件已导入，注入请求已提交"
         every { application.getString(R.string.agps_import_fail) } returns "导入失败"
-        every { application.getString(R.string.agps_inject_success) } returns
-            "A-GPS数据注入成功，请返回主界面查看卫星状态验证效果"
+        every { application.getString(R.string.agps_xtra_submitted) } returns
+            "XTRA 注入请求已提交"
         every { application.getString(R.string.agps_download_fail) } returns "下载失败"
-        every { application.getString(R.string.agps_time_sync_success) } returns "时间同步成功"
+        every { application.getString(R.string.agps_time_submitted) } returns "时间注入请求已提交"
         every { application.getString(R.string.agps_time_sync_fail) } returns "时间同步失败"
-        every { application.getString(R.string.agps_clear_success) } returns "A-GPS数据已清除"
+        every { application.getString(R.string.agps_clear_submitted) } returns "辅助数据清除请求已提交"
         every { application.getString(R.string.agps_clear_fail) } returns "清除失败"
         every { application.getString(R.string.agps_file_validate_success) } returns "文件验证通过"
         every { application.getString(R.string.agps_source_validate_success) } returns "下载源验证通过"
         every { application.getString(R.string.agps_validation_fail) } returns "验证失败"
-        // AGpsUpdateWorker 伴生对象静态方法桩（schedule/cancel 需 Context + WorkManager）
-        mockkObject(AGpsUpdateWorker)
-        every { AGpsUpdateWorker.schedule(any(), any()) } just Runs
-        every { AGpsUpdateWorker.cancel(any()) } just Runs
         viewModel = AGpsViewModel(application, repository)
     }
 
     @After
     fun tearDown() {
-        unmockkObject(AGpsUpdateWorker)
         Dispatchers.resetMain()
     }
 
     // --- downloadAndInject 状态机 ---
 
     @Test
-    fun `downloadAndInject transitions to Success when repository succeeds`() =
+    fun `downloadAndInject emits a submission message when repository succeeds`() =
         runTest(testDispatcher) {
             coEvery { repository.downloadAndInject() } returns Result.success(Unit)
 
             viewModel.downloadAndInject()
             advanceUntilIdle()
 
-            assertTrue(viewModel.uiState.value is AGpsUiState.Success)
+            assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
+            assertTrue(!viewModel.messages.first().isError)
         }
 
     @Test
-    fun `downloadAndInject transitions to Error when repository fails`() =
+    fun `downloadAndInject emits an error message when repository fails`() =
         runTest(testDispatcher) {
             coEvery { repository.downloadAndInject() } returns
                 Result.failure(Exception("network down"))
@@ -106,9 +105,10 @@ class AGpsViewModelTest {
             viewModel.downloadAndInject()
             advanceUntilIdle()
 
-            val state = viewModel.uiState.value
-            assertTrue("应为 Error，实际: $state", state is AGpsUiState.Error)
-            assertTrue((state as AGpsUiState.Error).message.contains("network down"))
+            val state = viewModel.messages.first()
+            assertTrue(state.isError)
+            assertTrue(state.text.contains("network down"))
+            assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
         }
 
     @Test
@@ -119,56 +119,60 @@ class AGpsViewModelTest {
             viewModel.downloadAndInject()
             advanceUntilIdle()
 
-            val state = viewModel.uiState.value as AGpsUiState.Error
-            assertEquals("下载失败", state.message)
+            val state = viewModel.messages.first()
+            assertEquals("下载失败", state.text)
         }
 
     // --- injectTime 状态机 ---
 
     @Test
-    fun `injectTime transitions to Success on repository success`() =
+    fun `injectTime emits a submission message on repository success`() =
         runTest(testDispatcher) {
             coEvery { repository.injectTime() } returns Result.success(Unit)
 
             viewModel.injectTime()
             advanceUntilIdle()
 
-            assertTrue(viewModel.uiState.value is AGpsUiState.Success)
+            assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
+            assertTrue(!viewModel.messages.first().isError)
         }
 
     @Test
-    fun `injectTime transitions to Error on repository failure`() =
+    fun `injectTime emits an error message on repository failure`() =
         runTest(testDispatcher) {
             coEvery { repository.injectTime() } returns Result.failure(Exception("HAL busy"))
 
             viewModel.injectTime()
             advanceUntilIdle()
 
-            assertTrue(viewModel.uiState.value is AGpsUiState.Error)
+            assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
+            assertTrue(viewModel.messages.first().isError)
         }
 
     // --- clearApsData 状态机 ---
 
     @Test
-    fun `clearApsData transitions to Success on repository success`() =
+    fun `clearApsData emits a submission message on repository success`() =
         runTest(testDispatcher) {
             coEvery { repository.clearApsData() } returns Result.success(Unit)
 
             viewModel.clearApsData()
             advanceUntilIdle()
 
-            assertTrue(viewModel.uiState.value is AGpsUiState.Success)
+            assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
+            assertTrue(!viewModel.messages.first().isError)
         }
 
     @Test
-    fun `clearApsData transitions to Error on repository failure`() =
+    fun `clearApsData emits an error message on repository failure`() =
         runTest(testDispatcher) {
             coEvery { repository.clearApsData() } returns Result.failure(Exception("denied"))
 
             viewModel.clearApsData()
             advanceUntilIdle()
 
-            assertTrue(viewModel.uiState.value is AGpsUiState.Error)
+            assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
+            assertTrue(viewModel.messages.first().isError)
         }
 
     // --- updateSettings ---
@@ -184,36 +188,10 @@ class AGpsViewModelTest {
             coVerify { repository.updateSettings(settings) }
         }
 
-    @Test
-    fun `updateSettings schedules worker when autoUpdate enabled`() =
-        runTest(testDispatcher) {
-            val settings = AGpsSettings(autoUpdateEnabled = true, updateIntervalHours = 6)
-
-            viewModel.updateSettings(settings)
-            advanceUntilIdle()
-
-            // 验证调用了 schedule（用 Application + intervalHours）
-            io.mockk
-                .verify(exactly = 1) { AGpsUpdateWorker.schedule(any(), 6) }
-            io.mockk.verify(exactly = 0) { AGpsUpdateWorker.cancel(any()) }
-        }
-
-    @Test
-    fun `updateSettings cancels worker when autoUpdate disabled`() =
-        runTest(testDispatcher) {
-            val settings = AGpsSettings(autoUpdateEnabled = false)
-
-            viewModel.updateSettings(settings)
-            advanceUntilIdle()
-
-            io.mockk.verify(exactly = 0) { AGpsUpdateWorker.schedule(any(), any()) }
-            io.mockk.verify(exactly = 1) { AGpsUpdateWorker.cancel(any()) }
-        }
-
     // --- importAndInject 状态机 ---
 
     @Test
-    fun `importAndInject transitions to Success when repository succeeds`() =
+    fun `importAndInject emits a submission message when repository succeeds`() =
         runTest(testDispatcher) {
             val uri = mockk<Uri>()
             every { uri.toString() } returns "content://downloads/xtra.bin"
@@ -223,16 +201,18 @@ class AGpsViewModelTest {
             viewModel.importAndInject(uri)
             advanceUntilIdle()
 
-            assertTrue(viewModel.uiState.value is AGpsUiState.Success)
+            assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
+            val message = viewModel.messages.first()
+            assertTrue(!message.isError)
             assertEquals(
-                "文件导入并注入成功",
-                (viewModel.uiState.value as AGpsUiState.Success).message,
+                "文件已导入，注入请求已提交",
+                message.text,
             )
             coVerify { repository.importAndInject("content://downloads/xtra.bin") }
         }
 
     @Test
-    fun `importAndInject transitions to Error when repository fails`() =
+    fun `importAndInject emits an error message when repository fails`() =
         runTest(testDispatcher) {
             val uri = mockk<Uri>()
             every { uri.toString() } returns "content://downloads/bad.bin"
@@ -242,9 +222,10 @@ class AGpsViewModelTest {
             viewModel.importAndInject(uri)
             advanceUntilIdle()
 
-            val state = viewModel.uiState.value
-            assertTrue("应为 Error，实际: $state", state is AGpsUiState.Error)
-            assertTrue((state as AGpsUiState.Error).message.contains("invalid xtra"))
+            val state = viewModel.messages.first()
+            assertTrue(state.isError)
+            assertTrue(state.text.contains("invalid xtra"))
+            assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
         }
 
     @Test
@@ -257,8 +238,8 @@ class AGpsViewModelTest {
             viewModel.importAndInject(uri)
             advanceUntilIdle()
 
-            val state = viewModel.uiState.value as AGpsUiState.Error
-            assertEquals("导入失败", state.message)
+            val state = viewModel.messages.first()
+            assertEquals("导入失败", state.text)
         }
 
     // --- clearInjectionHistory ---
@@ -277,7 +258,7 @@ class AGpsViewModelTest {
     // --- validateCurrentSource ---
 
     @Test
-    fun `validateCurrentSource exposes valid result and Success state`() =
+    fun `validateCurrentSource exposes valid result and completion message`() =
         runTest(testDispatcher) {
             val valid = FileValidationResult(isValid = true, fileSize = 2048)
             coEvery { repository.validateCurrentSource() } returns valid
@@ -286,11 +267,12 @@ class AGpsViewModelTest {
             advanceUntilIdle()
 
             assertEquals(valid, viewModel.validationResult.value)
-            assertTrue(viewModel.uiState.value is AGpsUiState.Success)
+            assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
+            assertTrue(!viewModel.messages.first().isError)
         }
 
     @Test
-    fun `validateCurrentSource exposes invalid result and Error state`() =
+    fun `validateCurrentSource exposes invalid result and error message`() =
         runTest(testDispatcher) {
             val invalid =
                 FileValidationResult(
@@ -305,16 +287,11 @@ class AGpsViewModelTest {
             advanceUntilIdle()
 
             assertEquals(invalid, viewModel.validationResult.value)
-            assertTrue(viewModel.uiState.value is AGpsUiState.Error)
+            assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
+            assertTrue(viewModel.messages.first().isError)
         }
 
     // --- 纯逻辑方法 ---
-
-    @Test
-    fun `clearMessage resets uiState to Idle`() {
-        viewModel.clearMessage()
-        assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
-    }
 
     @Test
     fun `clearValidationResult resets validationResult to null`() {
@@ -341,6 +318,7 @@ class AGpsViewModelTest {
     @Test
     fun `status StateFlow reflects repository status changes`() =
         runTest(testDispatcher) {
+            viewModel.onLocationPermissionChanged(true)
             val initial = viewModel.status.value
             assertEquals(AGpsStatus(), initial)
 
@@ -353,5 +331,125 @@ class AGpsViewModelTest {
             advanceUntilIdle()
 
             assertEquals(newStatus, viewModel.status.value)
+        }
+
+    @Test
+    fun `unexpected command exception reports failure and restores idle`() =
+        runTest(testDispatcher) {
+            coEvery { repository.clearApsData() } throws IllegalStateException("unexpected")
+
+            viewModel.clearApsData()
+            advanceUntilIdle()
+
+            assertEquals(AGpsMessage("unexpected", isError = true), viewModel.messages.first())
+            assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
+        }
+
+    @Test
+    fun `repeated tap during a command does not dispatch twice`() =
+        runTest(testDispatcher) {
+            val finish = CompletableDeferred<Unit>()
+            coEvery { repository.injectTime() } coAnswers {
+                finish.await()
+                Result.success(Unit)
+            }
+
+            viewModel.injectTime()
+            runCurrent()
+            viewModel.injectTime()
+            runCurrent()
+            assertEquals(AGpsUiState.Injecting, viewModel.uiState.value)
+            coVerify(exactly = 1) { repository.injectTime() }
+
+            finish.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
+            assertEquals("时间注入请求已提交", viewModel.messages.first().text)
+        }
+
+    @Test
+    fun `receiver observation ignores replayed data and releases the shared collector`() =
+        runTest(testDispatcher) {
+            val gnss = mockk<GnssRepository>()
+            val snapshots = MutableSharedFlow<GnssData>(replay = 1)
+            val old = mockk<GnssSatellite> { every { timeNanos } returns 99L }
+            val fresh = mockk<GnssSatellite> { every { timeNanos } returns 101L }
+            snapshots.emit(GnssData(listOf(old)))
+            every { gnss.getGnssData() } returns snapshots
+            coEvery { repository.observeReceiverData(any(), any()) } returns true
+            every { application.getString(R.string.agps_receiver_observed) } returns "Receiver report"
+            viewModel = AGpsViewModel(application, repository, gnss, nanoTime = { 100L })
+            viewModel.onLocationPermissionChanged(true)
+
+            viewModel.observeReceiverData()
+            runCurrent()
+            assertEquals(1, snapshots.subscriptionCount.value)
+            coVerify(exactly = 0) { repository.observeReceiverData(any(), any()) }
+
+            snapshots.emit(GnssData(listOf(fresh)))
+            runCurrent()
+            assertEquals(0, snapshots.subscriptionCount.value)
+            assertEquals(AGpsMessage("Receiver report", isError = false), viewModel.messages.first())
+            coVerify(exactly = 1) { repository.observeReceiverData(listOf(fresh), 101L) }
+        }
+
+    @Test
+    fun `leaving the receiver observation screen cancels the collection`() =
+        runTest(testDispatcher) {
+            val gnss = mockk<GnssRepository>()
+            val snapshots = MutableSharedFlow<GnssData>()
+            every { gnss.getGnssData() } returns snapshots
+            viewModel = AGpsViewModel(application, repository, gnss, nanoTime = { 100L })
+            viewModel.onLocationPermissionChanged(true)
+
+            viewModel.observeReceiverData()
+            runCurrent()
+            assertEquals(1, snapshots.subscriptionCount.value)
+
+            viewModel.stopObservingReceiver()
+            runCurrent()
+            assertEquals(0, snapshots.subscriptionCount.value)
+            assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
+        }
+
+    @Test
+    fun `without precise permission receiver observation cannot subscribe`() =
+        runTest(testDispatcher) {
+            val gnss = mockk<GnssRepository>()
+            viewModel = AGpsViewModel(application, repository, gnss)
+
+            viewModel.observeReceiverData()
+            runCurrent()
+
+            verify(exactly = 0) { gnss.getGnssData() }
+            coVerify(exactly = 0) { repository.observeReceiverData(any(), any()) }
+            assertEquals(AGpsUiState.Idle, viewModel.uiState.value)
+        }
+
+    @Test
+    fun `revoking precise permission cancels collection and removes receiver evidence`() =
+        runTest(testDispatcher) {
+            val gnss = mockk<GnssRepository>()
+            val snapshots = MutableSharedFlow<GnssData>()
+            every { gnss.getGnssData() } returns snapshots
+            viewModel = AGpsViewModel(application, repository, gnss, nanoTime = { 100L })
+            val previous = AGpsStatus(ephemerisStatus = DataStatus.VALID, receiverObservationTime = 42L)
+            statusFlow.value = previous
+            val observedStatus = viewModel.status
+            viewModel.onLocationPermissionChanged(true)
+            viewModel.observeReceiverData()
+            runCurrent()
+            assertEquals(1, snapshots.subscriptionCount.value)
+            assertEquals(previous, observedStatus.value)
+
+            viewModel.onLocationPermissionChanged(false)
+            viewModel.observeReceiverData()
+            runCurrent()
+
+            assertEquals(0, snapshots.subscriptionCount.value)
+            assertEquals(DataStatus.UNKNOWN, observedStatus.value.ephemerisStatus)
+            assertNull(observedStatus.value.receiverObservationTime)
+            coVerify(exactly = 1) { repository.clearReceiverObservation() }
+            verify(exactly = 1) { gnss.getGnssData() }
         }
 }

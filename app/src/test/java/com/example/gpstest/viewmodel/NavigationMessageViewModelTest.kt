@@ -6,6 +6,7 @@ import com.example.gpstest.domain.model.NavigationMessageFrame
 import com.example.gpstest.domain.repository.GnssRepository
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -41,7 +42,7 @@ class NavigationMessageViewModelTest {
             every { repository.getNavigationMessages() } returns frames
             val viewModel = NavigationMessageViewModel(mockk<Application>(relaxed = true), repository)
 
-            viewModel.startListening()
+            viewModel.onPermissionChanged(true)
             advanceUntilIdle()
             repeat(201) { index ->
                 frames.emit(
@@ -65,5 +66,47 @@ class NavigationMessageViewModelTest {
                 viewModel.uiState.value.filteredFrames
                     .all { it.svid == 7 },
             )
+        }
+
+    @Test
+    fun `grant is idempotent revoke cancels and regrant resumes navigation collection`() =
+        runTest(dispatcher) {
+            val frames = MutableSharedFlow<NavigationMessageFrame>(extraBufferCapacity = 8)
+            val repository: GnssRepository = mockk()
+            every { repository.getNavigationMessages() } returns frames
+            val viewModel = NavigationMessageViewModel(mockk<Application>(relaxed = true), repository)
+
+            fun frame(id: Int) = NavigationMessageFrame(Constellation.GPS, 3, 257, 1, 1, id, byteArrayOf(id.toByte()), id.toLong())
+
+            viewModel.onPermissionChanged(false)
+            advanceUntilIdle()
+            verify(exactly = 0) { repository.getNavigationMessages() }
+            assertEquals(0, frames.subscriptionCount.value)
+
+            viewModel.onPermissionChanged(true)
+            viewModel.onPermissionChanged(true)
+            advanceUntilIdle()
+            verify(exactly = 1) { repository.getNavigationMessages() }
+            assertEquals(1, frames.subscriptionCount.value)
+            frames.emit(frame(1))
+            advanceUntilIdle()
+
+            viewModel.onPermissionChanged(false)
+            advanceUntilIdle()
+            assertEquals(0, frames.subscriptionCount.value)
+            frames.emit(frame(2))
+
+            viewModel.onPermissionChanged(true)
+            advanceUntilIdle()
+            verify(exactly = 2) { repository.getNavigationMessages() }
+            assertEquals(1, frames.subscriptionCount.value)
+            frames.emit(frame(3))
+            advanceUntilIdle()
+            assertEquals(
+                listOf(1, 3),
+                viewModel.uiState.value.frames
+                    .map { it.submessageId },
+            )
+            viewModel.onPermissionChanged(false)
         }
 }

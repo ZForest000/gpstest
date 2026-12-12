@@ -1,8 +1,6 @@
 package com.example.gpstest.ui.screens.history
 
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -47,6 +45,7 @@ import com.example.gpstest.domain.model.HistoryTimeFilter
 import com.example.gpstest.domain.model.SatelliteHistorySnapshot
 import com.example.gpstest.ui.components.HistorySnapshotCard
 import com.example.gpstest.ui.components.HistoryTrendChart
+import com.example.gpstest.ui.components.rememberFileShareAction
 import com.example.gpstest.viewmodel.SatelliteViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -57,6 +56,7 @@ fun HistoryScreen(
     modifier: Modifier = Modifier,
 ) {
     val historySnapshots by viewModel.historySnapshots.collectAsState()
+    val historyError by viewModel.historyError.collectAsState()
     val context = LocalContext.current
     var showClearDialog by remember { mutableStateOf(false) }
     var pendingDeleteTimestamp by remember { mutableStateOf<Long?>(null) }
@@ -67,18 +67,16 @@ fun HistoryScreen(
             timeFilter.apply(historySnapshots)
         }
 
-    val shareFailedText = stringResource(R.string.history_export_failed)
+    val shareAction = rememberFileShareAction(stringResource(R.string.history_export_failed))
     val shareTitle = stringResource(R.string.history_share_chooser)
 
     fun shareSnapshots(snapshots: List<SatelliteHistorySnapshot>) {
-        val ok =
+        shareAction.launch {
             HistoryExportHelper.shareCsv(
                 context = context,
                 snapshots = snapshots,
                 chooserTitle = shareTitle,
             )
-        if (!ok) {
-            Toast.makeText(context, shareFailedText, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -102,7 +100,7 @@ fun HistoryScreen(
                         )
                     }
                     if (filteredSnapshots.isNotEmpty()) {
-                        IconButton(onClick = { shareSnapshots(filteredSnapshots) }) {
+                        IconButton(enabled = !shareAction.busy, onClick = { shareSnapshots(filteredSnapshots) }) {
                             Icon(
                                 imageVector = Icons.Filled.Share,
                                 contentDescription = stringResource(R.string.history_export_csv),
@@ -122,16 +120,26 @@ fun HistoryScreen(
         },
         modifier = modifier,
     ) { paddingValues ->
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues),
-        ) {
+        Column(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
+            if (historyError) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.history_io_failure),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = viewModel::retryHistory) {
+                        Text(stringResource(R.string.history_read_again))
+                    }
+                }
+            }
             if (historySnapshots.isEmpty()) {
                 EmptyHistoryContent(
                     onSaveSnapshot = { viewModel.saveSnapshotNow() },
-                    modifier = Modifier.align(Alignment.Center),
+                    modifier = Modifier.fillMaxSize(),
                 )
             } else {
                 HistoryListContent(
