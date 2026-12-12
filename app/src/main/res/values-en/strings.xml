@@ -5,6 +5,30 @@
     <!-- Navigation / drawer -->
     <string name="nav_drawer_title">GNSS Test</string>
     <string name="nav_overview">Overview</string>
+    <string name="overview_title">GNSS overview</string>
+    <string name="overview_accuracy">Horizontal accuracy</string>
+    <string name="overview_no_value">—</string>
+    <string name="location_locked">Fix acquired</string>
+    <string name="location_searching">Searching…</string>
+    <string name="used_in_fix">Used in fix</string>
+    <string name="visible_not_in_fix">Visible, unused</string>
+    <string name="searching">Searching</string>
+    <string name="visible">Visible</string>
+    <string name="total">Total</string>
+    <string name="signal_strength_format">%d dB-Hz</string>
+    <string name="azimuth_elevation_format">El %1$d° · Az %2$d°</string>
+    <string name="multipath_detected">Multipath</string>
+    <string name="constellation_health_summary">Fix usage by constellation</string>
+    <string name="constellation_health_ratio">%1$s: %2$d/%3$d</string>
+    <string name="constellation_health_percent">%1$d%%</string>
+    <string name="permission_required">Start satellite monitoring</string>
+    <string name="permission_rationale">Allow precise location access to see satellite positions, signal strength and live positioning accuracy.</string>
+    <string name="permission_permanently_denied_message">Enable precise location in the app settings, then return to start monitoring.</string>
+    <string name="permission_go_settings">Open settings</string>
+    <string name="grant">Allow location access</string>
+    <string name="error_occurred">Something went wrong</string>
+    <string name="retry">Retry</string>
+    <string name="back">Back</string>
     <string name="nav_satellite_list">Satellites</string>
     <string name="nav_sky_chart">Sky Chart</string>
     <string name="nav_positioning">Positioning &amp; Accuracy</string>
@@ -25,12 +49,15 @@
 
     <!-- Sky chart -->
     <string name="sky_chart_title">Sky Chart</string>
+    <string name="sky_chart_filters">Constellation filters</string>
+    <string name="sky_chart_hint">Tap a satellite for details, pinch to zoom or double-tap to reset.</string>
     <string name="sky_chart_north_up_on">Disable north-up</string>
     <string name="sky_chart_north_up_off">Enable north-up</string>
     <string name="sky_chart_content_description">Satellite sky chart showing %1$d satellites</string>
     <string name="sky_chart_waiting">Waiting for satellite signals…</string>
+    <string name="sky_chart_waiting_direction">Waiting for satellite positions…</string>
     <string name="sky_legend_used_in_fix">In fix</string>
-    <string name="sky_legend_visible">Visible</string>
+    <string name="sky_legend_visible">Not in fix</string>
 
     <!-- Constellation stats -->
     <string name="constellation_stat_title">Satellites in fix</string>
@@ -73,6 +100,8 @@
     <string name="satellite_sort_elevation">Elevation</string>
     <string name="satellite_sort_svid">SVID</string>
     <string name="satellite_search_svid">Search SVID</string>
+    <string name="satellite_clear_search">Clear search</string>
+    <string name="satellite_frequency">%1$.2f MHz</string>
     <string name="satellite_freeze">Freeze list</string>
     <string name="satellite_resume">Resume updates</string>
     <string name="satellite_frozen_banner">List frozen — display updates paused</string>
@@ -123,6 +152,24 @@
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
+    <string name="settings_dark_mode">Appearance</string>
+    <string name="settings_dark_mode_system">System</string>
+    <string name="settings_dark_mode_on">Dark</string>
+    <string name="settings_dark_mode_off">Light</string>
+    <string name="settings_nmea_enabled">NMEA output</string>
+    <string name="settings_nmea_enabled_summary">Show raw NMEA data</string>
+    <string name="settings_snapshot_section">History snapshots</string>
+    <string name="settings_auto_save">Save automatically</string>
+    <string name="settings_auto_save_summary">Save satellite status at regular intervals</string>
+    <string name="settings_snapshot_interval">Interval</string>
+    <string name="settings_max_snapshots">Snapshot limit</string>
+    <string name="settings_retention_days">Keep snapshots for</string>
+    <string name="settings_interval_30s">30 sec</string>
+    <string name="settings_interval_1min">1 min</string>
+    <string name="settings_interval_2min">2 min</string>
+    <string name="settings_interval_5min">5 min</string>
+    <string name="settings_days_format">%d days</string>
+    <string name="settings_count_format">%d</string>
 
     <!-- A-GPS -->
     <string name="agps_manager">A-GPS Manager</string>
@@ -188,7 +235,11 @@
     <string name="antenna_pco_format">PCO X/Y/Z: %1$.2f / %2$.2f / %3$.2f mm</string>
     <string name="antenna_pco_uncertainty_format">Uncertainty ±%1$.2f / %2$.2f / %3$.2f mm</string>
     <string name="antenna_pcv_summary_format">PCV: Δφ=%1$.1f° Δθ=%2$.1f°, %3$d samples, range [%4$.2f, %5$.2f] mm</string>
-    <string name="signal_bar_chart_title">Signal-to-noise comparison</string>
+    <string name="signal_bar_chart_title">Signal strength</string>
+    <string name="signal_bar_chart_unit">C/N₀ · dB-Hz</string>
+    <string name="signal_bar_chart_count">Shown: %1$d</string>
+    <string name="signal_bar_chart_top">Top %1$d</string>
+    <string name="satellite_filter_empty">No satellites match these filters</string>
     <string name="dop_trend_chart_title">Live DOP trend</string>
     <string name="rinex_export">Export RINEX</string>
     <string name="rinex_share_chooser">Share RINEX observation file</string>

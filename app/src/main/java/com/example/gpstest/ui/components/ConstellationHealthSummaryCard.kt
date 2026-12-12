@@ -4,6 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,7 +51,7 @@ fun ConstellationHealthSummaryCard(
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            GpsCardTitle(text = stringResource(R.string.constellation_health_summary))
+            GpsCardTitle(text = stringResource(R.string.constellation_health_summary), icon = Icons.Outlined.Hub)
 
             stats.forEach { stat ->
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -79,11 +83,16 @@ fun ConstellationHealthSummaryCard(
 
                     LinearProgressIndicator(
                         progress = { stat.ratio.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().height(6.dp),
                         color = stat.color,
-                        trackColor = stat.color.copy(alpha = 0.2f),
+                        trackColor = stat.color.copy(alpha = 0.14f),
+                        drawStopIndicator = {},
                     )
                 }
+            }
+            if (usedInFix.isNotEmpty()) {
+                HorizontalDivider()
+                SignalBreakdown(stringResource(R.string.sky_legend_used_in_fix), usedInFix)
             }
         }
     }
@@ -110,6 +119,7 @@ private fun buildConstellationHealthStats(
             Constellation.GALILEO,
             Constellation.QZSS,
             Constellation.SBAS,
+            Constellation.IRNSS,
             Constellation.UNKNOWN,
         )
 

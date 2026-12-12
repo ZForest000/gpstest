@@ -3,14 +3,17 @@ package com.example.gpstest.ui.screens.skychart
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
@@ -22,8 +25,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toSize
 import com.example.gpstest.R
 import com.example.gpstest.domain.model.GnssSatellite
 import com.example.gpstest.ui.components.color
@@ -41,7 +46,7 @@ private data class SatellitePlot(
 /**
  * 天空图极坐标画布。中心 = 天顶（仰角 90°），边缘 = 地平线（仰角 0°）。
  * 卫星点半径与 CN0 成正比（信号越强，点越大）。
- * 方位角 0° = 正北（坐标变换见 azimuthDegrees - 90 处注释）。
+ * 方位角 0° = 正北（坐标变换见 [skyOffset]）。
  */
 @Composable
 fun SkyChartView(
@@ -50,22 +55,15 @@ fun SkyChartView(
     headingDegrees: Float,
     onSatelliteClick: (GnssSatellite) -> Unit,
     modifier: Modifier = Modifier,
+    filteredOut: Boolean = false,
 ) {
-    val textMeasurer = rememberTextMeasurer()
+    // 缓存整张天空图的编号与刻度，避免每次旋转和缩放都重新排版。
+    val textMeasurer = rememberTextMeasurer(cacheSize = 96)
     val density = LocalDensity.current
-    val isDarkTheme = isSystemInDarkTheme()
-
-    // 暗色/亮色主题颜色
-    val bgColor = if (isDarkTheme) Color(0xFF2A2A2A) else Color(0xFFF0F0F0)
-    val gridColor = if (isDarkTheme) Color.White.copy(alpha = 0.2f) else Color(0xFFBDBDBD).copy(alpha = 0.3f)
-    val labelColor = if (isDarkTheme) Color.White.copy(alpha = 0.6f) else Color(0xFF757575)
-    val emptyTextColor = if (isDarkTheme) Color.White.copy(alpha = 0.4f) else Color(0xFF9E9E9E)
-    val nonFixAlpha = if (isDarkTheme) 0.35f else 0.5f
-
-    val plottableSatellites =
-        satellites.filter {
-            it.azimuthDegrees > 0f || it.elevationDegrees > 0f
-        }
+    val scheme = MaterialTheme.colorScheme
+    val bgColor = scheme.surfaceContainerLowest
+    val gridColor = scheme.primary.copy(alpha = 0.42f)
+    val labelColor = scheme.onSurfaceVariant
 
     BoxWithConstraints(modifier = modifier) {
         val sizePx = with(density) { minOf(maxWidth, maxHeight).toPx() }
@@ -74,19 +72,13 @@ fun SkyChartView(
         val touchRadius = with(density) { 20.dp.toPx() }
 
         val plots =
-            plottableSatellites.map { anim ->
-                val elRad = anim.elevationDegrees.coerceIn(0f, 90f)
-                val azRad = Math.toRadians((anim.azimuthDegrees - 90.0))
-                // az - 90：数学坐标系角度 0 为 +X 轴（屏幕右方），
-                // 减 90° 使方位角 0°（正北）显示在屏幕顶部
-                val r = (1f - elRad / 90f) * maxRadius
-                val x = center.x + r * cos(azRad).toFloat()
-                val y = center.y + r * sin(azRad).toFloat()
+            satellites.map { anim ->
+                val point = center + skyOffset(anim.azimuthDegrees, anim.elevationDegrees, maxRadius)
                 val visualRadius =
                     with(density) {
                         (5f + (anim.satellite.cn0DbHz.coerceIn(0f, 50f) / 50f) * 5f).dp.toPx()
                     }
-                SatellitePlot(anim.satellite, x, y, visualRadius, anim.alpha)
+                SatellitePlot(anim.satellite, point.x, point.y, visualRadius, anim.alpha)
             }
 
         // Stable keys for pointerInput; latest values read via rememberUpdatedState
@@ -99,13 +91,15 @@ fun SkyChartView(
         val chartDescription =
             context.getString(
                 R.string.sky_chart_content_description,
-                plottableSatellites.size,
+                plots.size,
             )
-        val waitingText = context.getString(R.string.sky_chart_waiting)
+        val waitingText = context.getString(if (filteredOut) R.string.satellite_filter_empty else R.string.sky_chart_waiting_direction)
 
         Canvas(
             modifier =
                 Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
                     .semantics {
                         contentDescription = chartDescription
                     }.pointerInput(
@@ -195,25 +189,8 @@ fun SkyChartView(
                 // 背景
                 drawCircle(color = bgColor, radius = maxRadius, center = center)
 
-                // 同心圆环 (0°, 30°, 60°, 90° 仰角)
-                val elevations = listOf(0f, 30f, 60f, 90f)
-                for (el in elevations) {
-                    val r = (1f - el / 90f) * maxRadius
-                    drawCircle(
-                        color = gridColor,
-                        radius = r,
-                        center = center,
-                        style =
-                            Stroke(
-                                width = if (el == 0f) 2f else 1f,
-                                pathEffect = if (el != 0f) PathEffect.dashPathEffect(floatArrayOf(10f, 10f)) else null,
-                            ),
-                    )
-                }
-
-                // 十字线 (N-S, E-W)
-                drawLine(gridColor, Offset(center.x - maxRadius, center.y), Offset(center.x + maxRadius, center.y), strokeWidth = 1f)
-                drawLine(gridColor, Offset(center.x, center.y - maxRadius), Offset(center.x, center.y + maxRadius), strokeWidth = 1f)
+                drawSkyGrid(maxRadius, gridColor)
+                val occupied = plots.mapTo(ArrayList()) { Rect(Offset(it.x, it.y), it.visualRadius + 1.dp.toPx()) }
 
                 // 仰角标签 (30°, 60°)
                 for (el in listOf(30f, 60f)) {
@@ -223,10 +200,12 @@ fun SkyChartView(
                             text = AnnotatedString("${el.toInt()}°"),
                             style = TextStyle(fontSize = 10.sp),
                         )
+                    val origin = Offset(center.x + 4f, center.y - r - labelResult.size.height.toFloat())
+                    occupied.add(Rect(origin, labelResult.size.toSize()))
                     drawText(
                         textLayoutResult = labelResult,
                         color = labelColor,
-                        topLeft = Offset(center.x + 4f, center.y - r - labelResult.size.height.toFloat()),
+                        topLeft = origin,
                     )
                 }
 
@@ -242,14 +221,12 @@ fun SkyChartView(
                             text = AnnotatedString(label),
                             style = TextStyle(fontSize = 12.sp),
                         )
+                    val origin = Offset(lx - labelResult.size.width / 2f, ly - labelResult.size.height / 2f)
+                    occupied.add(Rect(origin, labelResult.size.toSize()))
                     drawText(
                         textLayoutResult = labelResult,
                         color = labelColor,
-                        topLeft =
-                            Offset(
-                                lx - labelResult.size.width / 2f,
-                                ly - labelResult.size.height / 2f,
-                            ),
+                        topLeft = origin,
                     )
                 }
 
@@ -259,7 +236,7 @@ fun SkyChartView(
 
                     val sat = plot.satellite
                     val color = sat.constellation.color
-                    val alpha = (if (sat.usedInFix) 1f else nonFixAlpha) * plot.animAlpha
+                    val alpha = (if (sat.usedInFix) 1f else 0.15f) * plot.animAlpha
                     val borderWidth = if (sat.usedInFix) with(density) { 2.dp.toPx() } else with(density) { 1.dp.toPx() }
 
                     drawCircle(
@@ -279,28 +256,42 @@ fun SkyChartView(
                             text = AnnotatedString(sat.svid.toString()),
                             style = TextStyle(fontSize = 10.sp),
                         )
+                    val bounds =
+                        skyLabelBounds(
+                            point = Offset(plot.x, plot.y),
+                            distance = plot.visualRadius + 2.dp.toPx(),
+                            label = svidLabel.size.toSize(),
+                            canvas = size,
+                            occupied = occupied,
+                        )
+                    occupied.add(bounds.inflate(1.dp.toPx()))
                     drawText(
                         textLayoutResult = svidLabel,
-                        color = color.copy(alpha = alpha),
-                        topLeft =
-                            Offset(
-                                plot.x + plot.visualRadius + with(density) { 3.dp.toPx() },
-                                plot.y - plot.visualRadius - svidLabel.size.height / 2f,
-                            ),
+                        color = scheme.onSurface.copy(alpha = plot.animAlpha),
+                        topLeft = bounds.topLeft,
                     )
                 }
             }
 
             // 空状态提示 — outside transform so stays readable when zoomed
-            if (plottableSatellites.isEmpty()) {
+            if (plots.isEmpty()) {
                 val textResult =
                     textMeasurer.measure(
                         text = AnnotatedString(waitingText),
                         style = TextStyle(fontSize = 14.sp),
+                        constraints = Constraints(maxWidth = (size.width - 24.dp.toPx()).toInt().coerceAtLeast(1)),
                     )
+                val labelWidth = textResult.size.width + 24.dp.toPx()
+                val labelHeight = textResult.size.height + 12.dp.toPx()
+                drawRoundRect(
+                    color = scheme.surfaceContainer,
+                    topLeft = Offset(center.x - labelWidth / 2f, center.y - labelHeight / 2f),
+                    size = Size(labelWidth, labelHeight),
+                    cornerRadius = CornerRadius(labelHeight / 2f),
+                )
                 drawText(
                     textLayoutResult = textResult,
-                    color = emptyTextColor,
+                    color = labelColor,
                     topLeft =
                         Offset(
                             center.x - textResult.size.width / 2f,

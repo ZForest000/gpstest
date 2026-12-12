@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Menu
@@ -99,6 +102,7 @@ fun SkyChartScreen(
                     val filteredSatellites = allSatellites.filter { it.constellation in visibleConstellations }
                     SkyChartContent(
                         satellites = filteredSatellites,
+                        filteredOut = allSatellites.isNotEmpty() && filteredSatellites.isEmpty(),
                         visibleConstellations = visibleConstellations,
                         onConstellationToggle = { constellation ->
                             visibleConstellations =
@@ -138,6 +142,7 @@ fun SkyChartScreen(
 @Composable
 private fun SkyChartContent(
     satellites: List<GnssSatellite>,
+    filteredOut: Boolean,
     visibleConstellations: Set<Constellation>,
     onConstellationToggle: (Constellation) -> Unit,
     onSatelliteClick: (GnssSatellite) -> Unit,
@@ -151,7 +156,8 @@ private fun SkyChartContent(
         modifier =
             modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(modifier = Modifier.height(8.dp))
@@ -159,11 +165,13 @@ private fun SkyChartContent(
         Box(
             modifier =
                 Modifier
+                    .widthIn(max = 480.dp)
                     .fillMaxWidth()
                     .aspectRatio(1f),
         ) {
             SkyChartView(
                 satellites = animated,
+                filteredOut = filteredOut,
                 transformState = transformState,
                 headingDegrees = heading,
                 onSatelliteClick = onSatelliteClick,
@@ -202,6 +210,7 @@ private fun SkyChartContent(
         SkyChartLegend(
             visibleConstellations = visibleConstellations,
             onConstellationToggle = onConstellationToggle,
+            modifier = Modifier.widthIn(max = 480.dp),
         )
     }
 }

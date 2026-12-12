@@ -75,7 +75,7 @@ private fun syncTracks(
     satellites: List<GnssSatellite>,
     now: Long,
 ) {
-    val incoming = satellites.associateBy { satelliteKey(it) }
+    val incoming = skyMarkers(satellites)
     // Appear / update
     for ((key, sat) in incoming) {
         val existing = tracks[key]

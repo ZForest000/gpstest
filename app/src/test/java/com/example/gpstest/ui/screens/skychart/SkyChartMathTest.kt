@@ -1,13 +1,70 @@
 package com.example.gpstest.ui.screens.skychart
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import com.example.gpstest.domain.model.Constellation
+import com.example.gpstest.domain.model.GnssSatellite
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 
 class SkyChartMathTest {
+    private fun makeSatellite() =
+        GnssSatellite(
+            svid = 8,
+            constellation = Constellation.BEIDOU,
+            rawConstellationType = Constellation.BEIDOU.constellationType,
+            cn0DbHz = 25f,
+            azimuthDegrees = 163f,
+            elevationDegrees = 28f,
+            hasAlmanac = true,
+            hasEphemeris = true,
+            usedInFix = true,
+            carrierFrequencyHz = 1_561_098_000f,
+            carrierCycles = null,
+            dopplerShiftHz = null,
+            timeNanos = 0L,
+        )
+
+    @Test
+    fun `multi-frequency markers prefer the strongest fix and keep other constellations separate`() {
+        val fix = makeSatellite()
+        val weaker = fix.copy(cn0DbHz = 20f, carrierFrequencyHz = 1_575_420_000f)
+        val unused = fix.copy(cn0DbHz = 32f, usedInFix = false)
+        val gps = fix.copy(constellation = Constellation.GPS, rawConstellationType = Constellation.GPS.constellationType)
+        val records = listOf(weaker, gps, fix, unused)
+
+        for (order in listOf(records, records.reversed())) {
+            assertEquals(setOf(fix, gps), skyMarkers(order).values.toSet())
+        }
+    }
+
+    @Test
+    fun `an unreported position cannot hide a carrier with valid angles`() {
+        val missing = makeSatellite().copy(azimuthDegrees = 0f, elevationDegrees = 0f)
+        val north = missing.copy(usedInFix = false, elevationDegrees = 45f)
+        assertTrue(skyMarkers(listOf(missing)).isEmpty())
+        assertEquals(north, skyMarkers(listOf(missing, north)).values.single())
+    }
+
+    @Test
+    fun `sky projection places north at the top and zenith at the center`() {
+        assertEquals(-100f, skyOffset(0f, 0f, 100f).y, 0.01f)
+        assertEquals(50f, skyOffset(90f, 45f, 100f).x, 0.01f)
+        assertEquals(0f, skyOffset(230f, 90f, 100f).getDistance(), 0.01f)
+    }
+
+    @Test
+    fun `a label near the right edge avoids another marker without clipping`() {
+        val occupied = Rect(68f, 32f, 98f, 50f)
+        val bounds = skyLabelBounds(Offset(95f, 50f), 8f, Size(16f, 10f), Size(100f, 100f), listOf(occupied))
+        assertTrue(bounds.right <= 100f && bounds.left >= 0f && bounds.top >= 0f && bounds.bottom <= 100f)
+        assertFalse(bounds.overlaps(occupied))
+    }
+
     @Test
     fun `satelliteKey joins constellation name and svid`() {
         assertEquals("GPS_7", satelliteKey(Constellation.GPS, 7))

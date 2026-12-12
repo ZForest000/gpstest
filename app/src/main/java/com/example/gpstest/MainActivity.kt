@@ -13,20 +13,26 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Article
+import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Help
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,7 +42,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -57,6 +66,9 @@ import com.example.gpstest.ui.screens.overview.SatelliteOverviewScreen
 import com.example.gpstest.ui.screens.positioning.PositioningScreen
 import com.example.gpstest.ui.screens.satellite.SatelliteListScreen
 import com.example.gpstest.ui.screens.settings.SettingsScreen
+import com.example.gpstest.ui.theme.SkyMint
+import com.example.gpstest.ui.theme.SkyNight
+import com.example.gpstest.ui.theme.SkyOcean
 import com.example.gpstest.ui.theme.Theme
 import com.example.gpstest.viewmodel.AGpsViewModel
 import com.example.gpstest.viewmodel.NavigationMessageViewModel
@@ -253,12 +265,16 @@ fun GpsTestApp(
         }
     }
 
-    val navigateAndCloseDrawer: (String) -> Unit = { route ->
+    val navigate: (String) -> Unit = { route ->
         navController.navigate(route) {
             popUpTo(Screen.Overview.route) { saveState = true }
             launchSingleTop = true
             restoreState = true
         }
+    }
+
+    val navigateAndCloseDrawer: (String) -> Unit = { route ->
+        navigate(route)
         scope.launch {
             drawerState.close()
         }
@@ -269,16 +285,28 @@ fun GpsTestApp(
         drawerContent = {
             androidx.compose.material3.ModalDrawerSheet {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    androidx.compose.material3.Text(
-                        text = stringResource(R.string.nav_drawer_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                    androidx.compose.material3.HorizontalDivider()
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp)
+                                .background(Brush.linearGradient(listOf(SkyNight, SkyOcean)), MaterialTheme.shapes.large)
+                                .padding(20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Default.Radar, contentDescription = null, tint = SkyMint, modifier = Modifier.size(36.dp))
+                        Text(
+                            text = stringResource(R.string.nav_drawer_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White,
+                        )
+                    }
                     androidx.compose.material3.Text(
                         text = stringResource(R.string.nav_section_realtime_monitoring),
                         style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(start = 28.dp, top = 16.dp, bottom = 8.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 28.dp, top = 4.dp, bottom = 8.dp),
                     )
                     androidx.compose.material3.NavigationDrawerItem(
                         icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
@@ -315,10 +343,11 @@ fun GpsTestApp(
                         onClick = { navigateAndCloseDrawer(Screen.ReceiverDiagnostics.route) },
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
-                    androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
                     androidx.compose.material3.Text(
                         text = stringResource(R.string.nav_section_data_tools),
                         style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(start = 28.dp, top = 8.dp, bottom = 8.dp),
                     )
                     androidx.compose.material3.NavigationDrawerItem(
@@ -343,14 +372,15 @@ fun GpsTestApp(
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
                     androidx.compose.material3.NavigationDrawerItem(
-                        icon = { Icon(Icons.AutoMirrored.Filled.Article, contentDescription = null) },
+                        icon = { Icon(Icons.Default.Radar, contentDescription = null) },
                         label = { Text(stringResource(R.string.nav_navigation_messages)) },
                         selected = currentRoute == Screen.NavigationMessages.route,
                         onClick = { navigateAndCloseDrawer(Screen.NavigationMessages.route) },
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
+                    androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
                     androidx.compose.material3.NavigationDrawerItem(
-                        icon = { Icon(Icons.Default.Help, contentDescription = null) },
+                        icon = { Icon(Icons.AutoMirrored.Filled.Help, contentDescription = null) },
                         label = { Text(stringResource(R.string.nav_help)) },
                         selected = currentRoute == Screen.Help.route,
                         onClick = { navigateAndCloseDrawer(Screen.Help.route) },
@@ -381,6 +411,10 @@ fun GpsTestApp(
                     onRequestPermission = onRequestPermission,
                     onOpenAppSettings = onOpenAppSettings,
                     onOpenDrawer = { scope.launch { drawerState.open() } },
+                    onOpenSky = { navigate(Screen.SkyChart.route) },
+                    onOpenList = { navigate(Screen.SatelliteList.route) },
+                    onOpenHistory = { navigate(Screen.History.route) },
+                    onOpenSettings = { navigate(Screen.Settings.route) },
                 )
             }
             composable(Screen.SatelliteList.route) {

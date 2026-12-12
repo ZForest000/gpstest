@@ -1,6 +1,8 @@
 package com.example.gpstest.ui.screens.skychart
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import com.example.gpstest.domain.model.Constellation
 import com.example.gpstest.domain.model.GnssSatellite
 import kotlin.math.cos
@@ -12,6 +14,69 @@ fun satelliteKey(
 ): String = "${constellation.name}_$svid"
 
 fun satelliteKey(satellite: GnssSatellite): String = satelliteKey(satellite.constellation, satellite.svid)
+
+internal fun skyMarkers(satellites: List<GnssSatellite>): Map<String, GnssSatellite> =
+    satellites
+        .filter { it.azimuthDegrees > 0f || it.elevationDegrees > 0f }
+        .groupingBy { satelliteKey(it) }
+        .reduce { _, current, candidate ->
+            when {
+                current.usedInFix != candidate.usedInFix -> if (candidate.usedInFix) candidate else current
+                candidate.cn0DbHz > current.cn0DbHz -> candidate
+                else -> current
+            }
+        }
+
+internal fun skyOffset(
+    azimuth: Float,
+    elevation: Float,
+    radius: Float,
+): Offset {
+    val distance = (1f - elevation.coerceIn(0f, 90f) / 90f) * radius
+    val angle = Math.toRadians(azimuth - 90.0)
+    return Offset(distance * cos(angle).toFloat(), distance * sin(angle).toFloat())
+}
+
+internal fun skyLabelBounds(
+    point: Offset,
+    distance: Float,
+    label: Size,
+    canvas: Size,
+    occupied: List<Rect>,
+): Rect {
+    val right = point.x + distance
+    val left = point.x - distance - label.width
+    val above = point.y - distance - label.height / 2f
+    val below = point.y + distance - label.height / 2f
+    val middle = point.x - label.width / 2f
+    val candidates =
+        listOf(
+            Rect(Offset(right, above), label),
+            Rect(Offset(left, above), label),
+            Rect(Offset(right, below), label),
+            Rect(Offset(left, below), label),
+            Rect(Offset(middle, point.y - distance - label.height), label),
+            Rect(Offset(middle, point.y + distance), label),
+        )
+    var best = candidates.first()
+    var leastOverlap = Float.MAX_VALUE
+    for (candidate in candidates) {
+        if (candidate.left < 0f || candidate.top < 0f || candidate.right > canvas.width || candidate.bottom > canvas.height) continue
+        var overlap = 0f
+        for (other in occupied) {
+            if (candidate.overlaps(other)) {
+                val shared = candidate.intersect(other)
+                overlap += shared.width * shared.height
+            }
+        }
+        if (overlap == 0f) return candidate
+        if (overlap < leastOverlap) {
+            best = candidate
+            leastOverlap = overlap
+        }
+    }
+    return best
+}
 
 /**
  * Linear interpolate azimuth along the shortest arc. Result normalized to [0, 360).

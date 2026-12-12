@@ -2,7 +2,9 @@ package com.example.gpstest.ui.screens.satellite
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -19,8 +21,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.gpstest.PermissionState
 import com.example.gpstest.R
@@ -109,6 +113,7 @@ fun SatelliteListScreen(
                 svidQuery = svidQuery,
                 frozen = frozen,
                 onConstellationToggle = onConstellationToggle,
+                onClearConstellations = { selectedConstellations = emptySet() },
                 onSortModeChange = { sortModeName = it.name },
                 onSvidQueryChange = { svidQuery = it },
                 onFrozenChange = { frozen = it },
@@ -134,6 +139,7 @@ fun SatelliteListScreen(
                     svidQuery = svidQuery,
                     frozen = frozen,
                     onConstellationToggle = onConstellationToggle,
+                    onClearConstellations = { selectedConstellations = emptySet() },
                     onSortModeChange = { sortModeName = it.name },
                     onSvidQueryChange = { svidQuery = it },
                     onFrozenChange = { frozen = it },
@@ -168,6 +174,7 @@ private fun SatelliteListContent(
     svidQuery: String,
     frozen: Boolean,
     onConstellationToggle: (Constellation) -> Unit,
+    onClearConstellations: () -> Unit,
     onSortModeChange: (SatelliteSortMode) -> Unit,
     onSvidQueryChange: (String) -> Unit,
     onFrozenChange: (Boolean) -> Unit,
@@ -183,8 +190,8 @@ private fun SatelliteListContent(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
             SatelliteFilterBar(
@@ -193,10 +200,23 @@ private fun SatelliteListContent(
                 svidQuery = svidQuery,
                 frozen = frozen,
                 onConstellationToggle = onConstellationToggle,
+                onClearConstellations = onClearConstellations,
                 onSortModeChange = onSortModeChange,
                 onSvidQueryChange = onSvidQueryChange,
                 onFrozenChange = onFrozenChange,
             )
+        }
+        if (filteredUsedInFix.isEmpty() && filteredVisibleOnly.isEmpty() && filteredSearching.isEmpty()) {
+            item {
+                val waiting = usedInFix.isEmpty() && visibleOnly.isEmpty() && searching.isEmpty()
+                Text(
+                    text = stringResource(if (waiting) R.string.sky_chart_waiting else R.string.satellite_filter_empty),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         satelliteGroup(
             title = usedInFixTitle,
@@ -228,10 +248,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.satelliteGroup(
     if (satellites.isEmpty()) return
 
     item {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(satellites.size.toString(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        }
     }
     itemsIndexed(
         items = satellites,

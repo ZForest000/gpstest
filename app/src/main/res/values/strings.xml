@@ -5,6 +5,9 @@
     <!-- Navigation / drawer -->
     <string name="nav_drawer_title">GNSS 测试</string>
     <string name="nav_overview">总览</string>
+    <string name="overview_title">GNSS 总览</string>
+    <string name="overview_accuracy">水平精度</string>
+    <string name="overview_no_value">—</string>
     <string name="nav_satellite_list">卫星列表</string>
     <string name="nav_sky_chart">天空图</string>
     <string name="nav_positioning">定位与精度</string>
@@ -18,12 +21,15 @@
 
     <!-- Sky chart -->
     <string name="sky_chart_title">天空图</string>
+    <string name="sky_chart_filters">星座筛选</string>
+    <string name="sky_chart_hint">点按卫星查看详情，双指缩放，双击复位。</string>
     <string name="sky_chart_north_up_on">关闭北向上</string>
     <string name="sky_chart_north_up_off">开启北向上</string>
     <string name="sky_chart_content_description">卫星天空图，显示 %1$d 颗卫星的位置分布</string>
     <string name="sky_chart_waiting">等待卫星信号...</string>
-    <string name="sky_legend_used_in_fix">定位中</string>
-    <string name="sky_legend_visible">可见</string>
+    <string name="sky_chart_waiting_direction">等待卫星方位数据…</string>
+    <string name="sky_legend_used_in_fix">参与定位</string>
+    <string name="sky_legend_visible">未参与定位</string>
 
     <!-- Constellation stats -->
     <string name="constellation_stat_title">在用卫星统计</string>
@@ -66,6 +72,8 @@
     <string name="satellite_sort_elevation">仰角</string>
     <string name="satellite_sort_svid">编号</string>
     <string name="satellite_search_svid">搜索 SVID</string>
+    <string name="satellite_clear_search">清空搜索</string>
+    <string name="satellite_frequency">%1$.2f MHz</string>
     <string name="satellite_freeze">冻结列表</string>
     <string name="satellite_resume">继续更新</string>
     <string name="satellite_frozen_banner">列表已冻结 — 显示暂停更新</string>
@@ -129,7 +137,7 @@
     <string name="settings_min_distance">最小距离间隔</string>
     <string name="settings_nmea_enabled">启用NMEA输出</string>
     <string name="settings_nmea_enabled_summary">显示原始NMEA数据</string>
-    <string name="settings_dark_mode">深色模式</string>
+    <string name="settings_dark_mode">外观</string>
     <string name="settings_dark_mode_summary">使用深色主题</string>
     <string name="settings_dark_mode_system">跟随系统</string>
     <string name="settings_dark_mode_on">深色</string>
@@ -199,7 +207,11 @@
     <string name="no">否</string>
     <string name="signal_chart">信号图表</string>
     <string name="signal_chart_subtitle">最近 %d 次测量</string>
-    <string name="signal_bar_chart_title">信噪比对比</string>
+    <string name="signal_bar_chart_title">卫星信号强度</string>
+    <string name="signal_bar_chart_unit">C/N₀ · dB-Hz</string>
+    <string name="signal_bar_chart_count">共 %1$d 路</string>
+    <string name="signal_bar_chart_top">最强 %1$d 路</string>
+    <string name="satellite_filter_empty">没有符合筛选条件的卫星</string>
     <string name="dop_trend_chart_title">DOP 实时趋势</string>
     <string name="rinex_export">导出 RINEX</string>
     <string name="rinex_share_chooser">分享 RINEX 观测文件</string>
@@ -233,7 +245,7 @@
 
     <!-- Signal Stats -->
     <string name="signal_stats">信号统计</string>
-    <string name="constellation_health_summary">星座健康状态汇总</string>
+    <string name="constellation_health_summary">各星座定位占比</string>
     <string name="constellation_health_ratio">%1$s: %2$d/%3$d</string>
     <string name="constellation_health_percent">%1$d%%</string>
     <string name="used_in_fix">用于定位</string>
@@ -242,14 +254,14 @@
 
     <!-- Formats -->
     <string name="signal_strength_format">%d dB-Hz</string>
-    <string name="azimuth_elevation_format" formatted="false">E: %d° A: %d°</string>
+    <string name="azimuth_elevation_format">仰角 %1$d° · 方位 %2$d°</string>
 
     <!-- Permission Dialog -->
-    <string name="permission_required">需要位置权限</string>
+    <string name="permission_required">开启卫星监测</string>
     <string name="permission_message">该应用需要位置权限才能接收GNSS卫星信号数据和定位信息。请授予权限以继续。</string>
-    <string name="permission_rationale">定位权限用于接收卫星信号数据，包括卫星位置、信号强度和定位信息。拒绝权限将无法使用核心功能。</string>
+    <string name="permission_rationale">请允许访问精确位置，以查看卫星分布、信号强度和实时定位精度。</string>
     <string name="permission_permanently_denied_message">定位权限已被拒绝。请在系统设置中手动开启位置权限后返回应用。</string>
-    <string name="grant">授予权限</string>
+    <string name="grant">允许访问位置</string>
     <string name="cancel">取消</string>
 
     <!-- Errors -->

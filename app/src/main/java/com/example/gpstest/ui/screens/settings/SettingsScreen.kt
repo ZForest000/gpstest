@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -68,8 +71,8 @@ fun SettingsScreen(
                 Modifier
                     .fillMaxSize()
                     .padding(paddingValues),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
                 AppearanceCard(
@@ -108,9 +111,7 @@ private fun AppearanceCard(
 ) {
     GpsCard(modifier = modifier) {
         Column {
-            GpsCardTitle(text = stringResource(R.string.settings_dark_mode))
-            Spacer(modifier = Modifier.height(4.dp))
-            GpsCardMeta(text = stringResource(R.string.settings_dark_mode_summary))
+            GpsCardTitle(text = stringResource(R.string.settings_dark_mode), icon = Icons.Outlined.Palette)
             Spacer(modifier = Modifier.height(12.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -151,7 +152,7 @@ private fun NmeaCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                GpsCardTitle(text = stringResource(R.string.settings_nmea_enabled))
+                GpsCardTitle(text = stringResource(R.string.settings_nmea_enabled), icon = Icons.Outlined.Terminal)
                 Spacer(modifier = Modifier.height(4.dp))
                 GpsCardMeta(text = stringResource(R.string.settings_nmea_enabled_summary))
             }
@@ -172,7 +173,7 @@ private fun SnapshotCard(
 ) {
     GpsCard(modifier = modifier) {
         Column {
-            GpsCardTitle(text = stringResource(R.string.settings_snapshot_section))
+            GpsCardTitle(text = stringResource(R.string.settings_snapshot_section), icon = Icons.Outlined.History)
 
             Spacer(modifier = Modifier.height(12.dp))
 
