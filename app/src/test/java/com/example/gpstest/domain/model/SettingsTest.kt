@@ -10,6 +10,7 @@ class SettingsTest {
     fun `AppSettings defaults match constants`() {
         val settings = AppSettings()
         assertEquals(DarkModeConfig.SYSTEM, settings.darkMode)
+        assertFalse(settings.dynamicColor)
         assertTrue(settings.autoSaveEnabled)
         assertEquals(AppSettings.DEFAULT_SNAPSHOT_INTERVAL_MS, settings.snapshotIntervalMs)
         assertEquals(AppSettings.DEFAULT_MAX_SNAPSHOTS, settings.maxSnapshots)
@@ -46,6 +47,7 @@ class SettingsTest {
         val original =
             AppSettings(
                 darkMode = DarkModeConfig.ON,
+                dynamicColor = true,
                 autoSaveEnabled = false,
                 snapshotIntervalMs = 30_000L,
                 maxSnapshots = 50,
@@ -55,6 +57,7 @@ class SettingsTest {
         val copied = original.copy(darkMode = DarkModeConfig.OFF)
         assertEquals(DarkModeConfig.OFF, copied.darkMode)
         assertFalse(copied.autoSaveEnabled)
+        assertTrue(copied.dynamicColor)
         assertEquals(30_000L, copied.snapshotIntervalMs)
         assertEquals(50, copied.maxSnapshots)
         assertEquals(3, copied.retentionDays)

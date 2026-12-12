@@ -144,7 +144,8 @@ fun GPSTestTheme(
 @Composable
 fun Theme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    GPSTestTheme(darkTheme = darkTheme, content = content)
+    GPSTestTheme(darkTheme = darkTheme, dynamicColor = dynamicColor, content = content)
 }

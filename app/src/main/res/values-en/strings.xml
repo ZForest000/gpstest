@@ -170,6 +170,8 @@
     <string name="settings_interval_5min">5 min</string>
     <string name="settings_days_format">%d days</string>
     <string name="settings_count_format">%d</string>
+    <string name="settings_dynamic_color">Material You dynamic color</string>
+    <string name="settings_dynamic_color_summary">Use system wallpaper colors on Android 12+</string>
 
     <!-- A-GPS -->
     <string name="agps_manager">A-GPS Manager</string>

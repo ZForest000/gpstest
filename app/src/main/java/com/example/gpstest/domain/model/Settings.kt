@@ -15,6 +15,7 @@ data class AppSettings(
     val maxSnapshots: Int = DEFAULT_MAX_SNAPSHOTS,
     val retentionDays: Int = DEFAULT_RETENTION_DAYS,
     val nmeaEnabled: Boolean = true,
+    val dynamicColor: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_SNAPSHOT_INTERVAL_MS = 60_000L

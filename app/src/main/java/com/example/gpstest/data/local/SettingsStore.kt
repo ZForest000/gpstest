@@ -21,6 +21,7 @@ class SettingsStore(
 ) {
     companion object {
         private val DARK_MODE = stringPreferencesKey("dark_mode")
+        private val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         private val AUTO_SAVE_ENABLED = booleanPreferencesKey("auto_save_enabled")
         private val SNAPSHOT_INTERVAL_MS = longPreferencesKey("snapshot_interval_ms")
         private val MAX_SNAPSHOTS = intPreferencesKey("max_snapshots")
@@ -35,6 +36,7 @@ class SettingsStore(
                     runCatching {
                         DarkModeConfig.valueOf(prefs[DARK_MODE] ?: DarkModeConfig.SYSTEM.name)
                     }.getOrDefault(DarkModeConfig.SYSTEM),
+                dynamicColor = prefs[DYNAMIC_COLOR] ?: false,
                 autoSaveEnabled = prefs[AUTO_SAVE_ENABLED] ?: true,
                 snapshotIntervalMs =
                     prefs[SNAPSHOT_INTERVAL_MS] ?: AppSettings.DEFAULT_SNAPSHOT_INTERVAL_MS,
@@ -47,6 +49,7 @@ class SettingsStore(
     suspend fun updateSettings(settings: AppSettings) {
         context.settingsDataStore.edit { prefs ->
             prefs[DARK_MODE] = settings.darkMode.name
+            prefs[DYNAMIC_COLOR] = settings.dynamicColor
             prefs[AUTO_SAVE_ENABLED] = settings.autoSaveEnabled
             prefs[SNAPSHOT_INTERVAL_MS] = settings.snapshotIntervalMs
             prefs[MAX_SNAPSHOTS] = settings.maxSnapshots

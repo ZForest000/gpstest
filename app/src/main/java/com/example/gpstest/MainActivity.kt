@@ -152,7 +152,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             val appSettings by settingsViewModel.settings.collectAsState()
             val systemDark = isSystemInDarkTheme()
-            Theme(darkTheme = appSettings.resolveDarkTheme(systemDark)) {
+            Theme(
+                darkTheme = appSettings.resolveDarkTheme(systemDark),
+                dynamicColor = appSettings.dynamicColor,
+            ) {
                 Surface {
                     GpsTestApp(
                         satelliteViewModel = satelliteViewModel,

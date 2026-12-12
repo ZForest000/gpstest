@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +81,10 @@ fun SettingsScreen(
                     onDarkModeChange = { mode ->
                         viewModel.updateSettings(settings.copy(darkMode = mode))
                     },
+                    dynamicColor = settings.dynamicColor,
+                    onDynamicColorChange = { enabled ->
+                        viewModel.updateSettings(settings.copy(dynamicColor = enabled))
+                    },
                 )
             }
 
@@ -107,6 +112,8 @@ fun SettingsScreen(
 private fun AppearanceCard(
     darkMode: DarkModeConfig,
     onDarkModeChange: (DarkModeConfig) -> Unit,
+    dynamicColor: Boolean,
+    onDynamicColorChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     GpsCard(modifier = modifier) {
@@ -131,6 +138,31 @@ private fun AppearanceCard(
                     selected = darkMode == DarkModeConfig.OFF,
                     onClick = { onDarkModeChange(DarkModeConfig.OFF) },
                     label = { Text(stringResource(R.string.settings_dark_mode_off)) },
+                )
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_dynamic_color),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.settings_dynamic_color_summary),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = dynamicColor,
+                    onCheckedChange = onDynamicColorChange,
                 )
             }
         }
