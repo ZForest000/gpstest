@@ -132,6 +132,8 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.androidx.junit)
+    // Compose 1.7.5 传递引入的 Espresso 3.5.0 依赖新版 Android 已移除的 InputManager 反射入口。
+    androidTestImplementation(libs.espresso.core)
     androidTestImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.work.testing)
     androidTestImplementation(libs.room.testing)
